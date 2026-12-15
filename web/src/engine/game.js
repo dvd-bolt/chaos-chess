@@ -2,7 +2,7 @@
 // apply() чистая: возвращает новое состояние и список событий для анимаций.
 // Действия: {k:'m'} ход, {k:'c'} карта, и «довыборы» в рамках хода: {k:'d'} сброс (Озарение),
 // {k:'p'}/{k:'skip'} шаг Марша, {k:'g'} дар хаоса.
-import { opp, inCheck, genMoves, moveIsSafe, legalMoves, boardFromFen, START_FEN, kingSq, LAVA } from './rules.js';
+import { opp, inCheck, inCheckAfterLava, genMoves, moveIsSafe, legalMoves, boardFromFen, START_FEN, kingSq, LAVA } from './rules.js';
 import { CARDS, CARD_IDS, START_DECK, BOARD_NEUTRAL, cardTargets, resolveCard, zone3, zoneOf, marchSteps, MAX_CHARGE } from './cards.js';
 
 export const MANA_CAP = 7, HAND_CAP = 5, START_HAND = 3;
@@ -33,7 +33,7 @@ function shuffle(st, arr) {
 export function createGame(o = {}) {
   const { board, nextId } = boardFromFen(o.fen || START_FEN, 1);
   const st = {
-    board, walls: {}, frozen: {}, shield: {}, shackled: {}, marks: [], meteors: o.meteors || [], traps: o.traps || [], portals: [],
+    board, replay: !!o.replay, walls: {}, frozen: {}, shield: {}, shackled: {}, marks: [], meteors: o.meteors || [], traps: o.traps || [], portals: [],
     turn: o.turn || 'w', ply: 0, ep: -1, hm: 0, reps: [],
     mana: { w: 0, b: 1, ...(o.mana || {}) }, hand: { w: [], b: [] }, deck: { w: [], b: [] }, discard: { w: [], b: [] },
     grave: { w: [], b: [], ...(o.grave || {}) }, mirrorUsed: { w: false, b: false }, extra: { w: 0, b: 0 },
@@ -181,7 +181,7 @@ function fireChaos(st, id, ev, H) {
       for (const s of ['w', 'b']) {
         if (st.hand[s].length) {
           const i = Math.floor(rand(st) * st.hand[s].length), [c] = st.hand[s].splice(i, 1);
-          st.discard[s].push(c); ev.push({ t: 'discard', side: s, card: c });
+          st.discard[s].push(c.ch ? { uid: c.uid, id: c.id } : c); ev.push({ t: 'discard', side: s, card: c });
         }
         drawCard(st, s, ev);
       }
@@ -199,7 +199,7 @@ function fireChaos(st, id, ev, H) {
   }
 }
 
-function beginTurn(st, ev) {
+function beginTurn(st, ev, checkEffectMate = !st.replay) {
   const S = st.turn, H = helpers(st, ev);
   st.tn[S]++;
   ev.push({ t: 'turn', side: S, n: st.tn[S] });
@@ -211,6 +211,7 @@ function beginTurn(st, ev) {
   }
   if (st.tn[S] % 2 === 0) drawCard(st, S, ev);
   // отложенные эффекты владельца — раньше истечения щитов
+  const defender = opp(S), checkedBeforeEffects = inCheck(st, defender);
   const due = st.meteors.filter(m => m.owner === S && m.at <= st.ply);
   if (due.length) {
     st.meteors = st.meteors.filter(m => !due.includes(m));
@@ -254,6 +255,21 @@ function beginTurn(st, ev) {
     if (C.gift[S]) st.pending = { k: 'gift', side: S, opts: C.gift[S] };
   }
   if (st.boss && st.boss.side === S && !st.result) bossTurn(st, ev, H);
+  if (!checkEffectMate || st.result || checkedBeforeEffects || !inCheck(st, defender) || inCheck(st, S)) return;
+  // После вскрытого шаха учитываем ману, добор и эффекты начала хода защитника (без сгорания фигур S на лаве и ложных ничьих).
+  const reply = clone(st);
+  reply.ep = -1;
+  if (reply.chaos) reply.chaos.haste = { ...reply.chaos.haste, [S]: false };
+  reply.turn = defender; reply.ply++; reply.quick = false; reply.quickN = 0; reply.ghost = null; reply.march = false; reply.pending = null;
+  beginTurn(reply, [], false);
+  const defenderCanEscape = reply.result
+    ? true
+    : reply.pending?.k === 'gift'
+      ? pendingActions(reply).some(a => canFinishTurn(apply(reply, a).state))
+      : hasLegalAction(reply);
+  if (inCheck(reply, defender) && !defenderCanEscape) {
+    st.result = { winner: S, reason: 'mate' };
+  }
 }
 
 // Боссы кампании «Башня Хаоса»: особое правило срабатывает в начале хода босса. Угрозы видны заранее или сразу.
@@ -290,13 +306,13 @@ function posKey(st) {
   return k + Object.keys(st.frozen).length + ':' + st.ep;
 }
 
-function endTurn(st, ev, mainWasMove) {
+function endTurn(st, ev, mainWasMove, checkEffectMate = !st.replay) {
   const S = st.turn;
   if (st.chaos && st.chaos.lava > st.ply) { // лава сжигает фигуры того, кто закончил на ней ход
     const H = helpers(st, ev);
     for (const j of LAVA) {
       const p = st.board[j];
-      if (p && p.s === S && p.t !== 'K' && st.shield[p.id] === undefined) { ev.push({ t: 'lavaBurn', sq: j }); H.destroy(p, j, 'lava', null); }
+      if (p && p.s === S && p.t !== 'K' && st.shield[p.id] === undefined && st.frozen[p.id] === undefined) { ev.push({ t: 'lavaBurn', sq: j }); H.destroy(p, j, 'lava', null); }
     }
   }
   if (!mainWasMove) st.ep = -1;
@@ -311,7 +327,7 @@ function endTurn(st, ev, mainWasMove) {
   }
   if (st.chaos) st.chaos.haste = { ...st.chaos.haste, [S]: false };
   st.turn = opp(st.turn); st.ply++; st.quick = false; st.quickN = 0; st.ghost = null; st.march = false; st.pending = null;
-  if (!st.result) beginTurn(st, ev);
+  if (!st.result) beginTurn(st, ev, checkEffectMate);
 }
 
 function doMove(st, m, ev) {
@@ -335,17 +351,21 @@ function doMove(st, m, ev) {
 
 const quickLimit = st => (st.chaos && st.chaos.haste[st.turn] ? 2 : 1);
 const silenced = st => !!(st.chaos && st.chaos.silence > st.ply);
+// Эти карты сохраняют уже доступный ход фигурой, даже если меняют руку или ману.
+const QUICK_KEEPS_MOVES = new Set(['shield', 'mark', 'shackles', 'insight', 'march', 'ghost', 'trap', 'ward', 'tide', 'foresight']);
 
-// Легальность розыгрыша карты: основная — свой король не под шахом после; быстрая — остаётся легальное продолжение.
+// Быстрая карта допустима, если после неё можно законно завершить ход.
+function canFinishTurn(st) {
+  if (st.pending?.k === 'discard') return discardOptions(st).some(a => canFinishTurn(apply(st, a).state));
+  if (genMoves(st, st.turn).some(m => moveIsSafe(st, m, st.turn))) return true;
+  return cardActions(st, d => d.type === 'spell' || st.quickN < quickLimit(st), null, true).length > 0;
+}
+
 function cardOk(st, a, wasCheck) {
-  const S = st.turn, d = CARDS[a.id];
-  if (BOARD_NEUTRAL.has(a.id)) {
-    if (d.type === 'spell') return !wasCheck;
-    if (!wasCheck) return true;
-  }
-  const s2 = applyCard(st, a, []);
-  if (d.type === 'spell') return !inCheck(s2, S);
-  return !inCheck(s2, S) || mainActions(s2).length > 0;
+  if (CARDS[a.id].type !== 'spell') return canFinishTurn(applyQuickCard(st, a, []));
+  if (BOARD_NEUTRAL.has(a.id)) return !wasCheck && !inCheckAfterLava(st, st.turn);
+  const next = applyCard(st, a, []);
+  return !inCheck(next, st.turn) && !inCheckAfterLava(next, st.turn);
 }
 
 function applyCard(st0, a, ev) {
@@ -367,19 +387,31 @@ function applyCard(st0, a, ev) {
   return st;
 }
 
-function cardActions(st, filter, only = null) {
+function applyQuickCard(st0, a, ev) {
+  const st = applyCard(st0, a, ev);
+  st.quickN++;
+  st.quick = true;
+  return st;
+}
+
+function cardActions(st, filter, only = null, firstOnly = false) {
   const S = st.turn, seen = new Set(), out = [];
   if (silenced(st)) return out;
   const wasCheck = inCheck(st, S);
+  let hasSafeMove;
   for (const c of st.hand[S]) {
     const key = c.id + ':' + (c.ch || 0); // одинаковые карты с разным зарядом — разные варианты
     if (seen.has(key) || (only && !only.has(c.id))) continue;
     seen.add(key);
     const d = CARDS[c.id];
     if (!d || d.cost > st.mana[S] || !filter(d)) continue; // !d — скрытая карта в урезанном состоянии
+    const keepsMove = QUICK_KEEPS_MOVES.has(c.id) && (hasSafeMove ??= genMoves(st, S).some(m => moveIsSafe(st, m, S)));
     for (const tg of cardTargets(st, c.id, S, c.ch || 0)) {
       const a = { k: 'c', id: c.id, uid: c.uid, tg };
-      if (cardOk(st, a, wasCheck)) out.push(a);
+      if (keepsMove || cardOk(st, a, wasCheck)) {
+        if (firstOnly) return [a];
+        out.push(a);
+      }
     }
   }
   return out;
@@ -394,13 +426,20 @@ function marchActions(st) {
   return marchSteps(st, S).filter(([from, to]) => moveIsSafe(st, { from, to }, S)).map(([from, to]) => ({ k: 'p', from, to }));
 }
 
+function discardOptions(st) {
+  const seen = new Set(), out = [];
+  for (const c of st.hand[st.turn]) {
+    const key = c.id + ':' + (c.ch || 0);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ k: 'd', uid: c.uid, id: c.id });
+  }
+  return out;
+}
+
 function pendingActions(st) {
   const P = st.pending, S = st.turn;
-  if (P.k === 'discard') {
-    const seen = new Set(), out = [];
-    for (const c of st.hand[S]) if (!seen.has(c.id)) { seen.add(c.id); out.push({ k: 'd', uid: c.uid, id: c.id }); }
-    return out;
-  }
+  if (P.k === 'discard') return discardOptions(st).filter(a => canFinishTurn(apply(st, a).state));
   if (P.k === 'march') return [...marchActions(st), { k: 'skip' }];
   if (P.k === 'gift') return [...new Set(P.opts)].map(id => ({ k: 'g', id }));
   return [];
@@ -423,16 +462,16 @@ export function apply(st0, a) {
     return { state: st, events: ev };
   }
   if (a.k === 'c') {
+    if (CARDS[a.id].type !== 'spell') return { state: applyQuickCard(st0, a, ev), events: ev };
     const st = applyCard(st0, a, ev);
-    if (CARDS[a.id].type === 'spell') endTurn(st, ev, false);
-    else { st.quickN++; st.quick = true; }
+    endTurn(st, ev, false);
     return { state: st, events: ev };
   }
   const st = clone(st0), S = st.turn, H = helpers(st, ev);
   switch (a.k) {
     case 'd': {
       const i = st.hand[S].findIndex(c => c.uid === a.uid), [c] = st.hand[S].splice(i, 1);
-      st.discard[S].push(c); st.pending = null;
+      st.discard[S].push(c.ch ? { uid: c.uid, id: c.id } : c); st.pending = null;
       ev.push({ t: 'discard', side: S, card: c });
       break;
     }
@@ -462,10 +501,14 @@ export function apply(st0, a) {
   return { state: st, events: ev };
 }
 
+function hasLegalAction(st) {
+  return st.pending ? pendingActions(st).length > 0 : canFinishTurn(st);
+}
+
 // Итог позиции: мат/пат, если нет действий. Вызывает UI после каждого apply.
 export function settle(st) {
   if (st.result || !st.started) return st;
-  if (legalActions(st).length) return st;
+  if (hasLegalAction(st)) return st;
   const s = { ...st };
   s.result = inCheck(st, st.turn) ? { winner: opp(st.turn), reason: 'mate' } : { winner: null, reason: 'stalemate' };
   return s;
@@ -475,9 +518,9 @@ export const sameAction = (a, b) => {
   if (!a || !b || a.k !== b.k) return false;
   switch (a.k) {
     case 'm': return a.from === b.from && a.to === b.to && (a.promo || '') === (b.promo || '');
-    case 'c': return a.id === b.id && a.tg.join() === b.tg.join() && (!a.uid || !b.uid || a.uid === b.uid);
+    case 'c': return a.id === b.id && Array.isArray(a.tg) && Array.isArray(b.tg) && a.tg.join() === b.tg.join() && (!a.uid || !b.uid || a.uid === b.uid);
     case 'p': return a.from === b.from && a.to === b.to;
-    case 'd': return a.id === b.id;
+    case 'd': return a.id === b.id && (!a.uid || !b.uid || a.uid === b.uid);
     case 'g': return a.id === b.id;
     case 'skip': return true;
   }

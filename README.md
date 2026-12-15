@@ -5,7 +5,7 @@
 ![tests](../../actions/workflows/test.yml/badge.svg)
 
 Шахматы + колода заклинаний. Пиксель-арт, игра в браузере и как Telegram Mini App.
-Играть: https://chess.138-124-126-138.sslip.io · Telegram: [@ChaosChessbot](https://t.me/ChaosChessbot)
+Играть: https://chess.dvdfile.site · Telegram: [@ChaosChessbot](https://t.me/ChaosChessbot)
 
 ## Быстрый старт
 Нужен Node.js 22+ (встроенный `node:sqlite`) и Python 3 только для генерации графики.
@@ -69,6 +69,6 @@ PORT=8099 $N --no-warnings server/server.mjs         # сервер вручну
 ```
 
 ## Telegram Mini App
-1. В @BotFather: `/newbot` → `/newapp` (или Menu Button) → URL `https://chess.138-124-126-138.sslip.io`.
+1. В @BotFather: `/newbot` → `/newapp` (или Menu Button) → URL `https://chess.dvdfile.site`.
 2. В `server/.env` указать `BOT_TOKEN` (включает проверку initData) и `TG_APP_LINK=https://t.me/<бот>/<app>` — тогда приглашения открываются прямо в Telegram (`startapp=room_XXXXX`). Затем `sudo systemctl restart chaos-chess`.
 3. Без бота игра работает как сайт: вход по токену устройства, приглашение — обычная ссылка `?room=XXXXX`.

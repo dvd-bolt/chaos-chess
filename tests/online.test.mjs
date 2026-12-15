@@ -119,6 +119,34 @@ test('недопустимое действие отклоняется, сдач
   W.ws.close(); B.ws.close();
 });
 
+test('реванш в комнате требует согласия обоих, меняет цвета и сохраняет повтор', async () => {
+  const { W, B, gid } = await setup();
+  try {
+    B.send({ t: 'resign' });
+    assert.equal((await W.wait('over')).rematch, true);
+    assert.equal((await B.wait('over')).rematch, true);
+    W.send({ t: 'rematch', gid });
+    assert.equal((await W.wait('rematchStatus')).status, 'waiting');
+    assert.equal((await B.wait('rematchStatus')).status, 'offered');
+    W.send({ t: 'rematchCancel', gid });
+    assert.equal((await B.wait('rematchStatus')).status, 'cancelled');
+    B.send({ t: 'rematch', gid });
+    assert.equal((await B.wait('rematchStatus')).status, 'waiting');
+    assert.equal((await W.wait('rematchStatus')).status, 'offered');
+    W.send({ t: 'rematch', gid });
+    const [whiteBefore, blackBefore] = await Promise.all([W.wait('start'), B.wait('start')]);
+    assert.notEqual(whiteBefore.gid, gid);
+    assert.equal(whiteBefore.gid, blackBefore.gid);
+    assert.equal(whiteBefore.side, 'b');
+    assert.equal(blackBefore.side, 'w');
+    assert.equal(whiteBefore.chaos, true);
+    assert.equal(whiteBefore.clock.w, 7 * 60 * 1000);
+    const replay = await (await fetch(`http://127.0.0.1:${PORT}/api/game/${gid}`)).json();
+    assert.equal(replay.id, gid);
+    assert.equal(replay.reason, 'resign');
+  } finally { W.ws.close(); B.ws.close(); }
+});
+
 test('быстрая игра: двое в очереди находят друг друга', async () => {
   const a = client(), b = client();
   await a.wait('welcome'); await b.wait('welcome');

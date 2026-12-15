@@ -202,3 +202,70 @@ test('Метеор вскрыл короля: взять короля нельз
   st = move(st, 'a2', 'a3').state;
   assert.ok(inCheck(st, 'b'), 'чёрные под шахом и обязаны защищаться');
 });
+
+
+test('Метеор сразу даёт мат, когда сгорает последняя защита короля', () => {
+  let st = game('7k/p4K1b/7Q/8/8/8/8/8', { w: ['meteor'], b: [] });
+  st = card(st, 'meteor', 'g8').state;
+  const impact = move(st, 'a7', 'a6');
+  assert.ok(impact.events.some(e => e.t === 'destroy' && e.cause === 'meteor' && e.sq === q('h7')));
+  assert.deepEqual(impact.state.result, { winner: 'w', reason: 'mate' });
+});
+
+test('Шах от метеора не становится матом, если защитник получит ману на Стазис', () => {
+  let st = game('7k/p4K1b/7Q/8/8/8/P7/8', { w: ['meteor'], b: ['stasis'] }, { w: 9, b: 0 });
+  st = card(st, 'meteor', 'g8').state;
+  st = move(st, 'a7', 'a6').state;
+  assert.ok(inCheck(st, 'b'));
+  assert.equal(st.result, null);
+  st = move(st, 'a2', 'a3').state;
+  assert.equal(st.mana.b, 3);
+  assert.ok(has(st, 'stasis', 'g7'));
+  assert.equal(settle(st).result, null);
+});
+
+test('Щит защищает шахующую ладью от взятия, но сам шах не создаёт', () => {
+  const pos = game('7k/5KR1/8/8/8/8/8/8', { w: ['shield'], b: [] });
+  assert.ok(!inCheck(pos, 'b'));
+  const unshielded = move(pos, 'g7', 'h7').state;
+  assert.ok(legalActions(unshielded).some(a => a.k === 'm' && a.from === q('h8') && a.to === q('h7')));
+  const shielded = card(pos, 'shield', 'g7').state;
+  assert.equal(inCheck(shielded, 'b'), inCheck(pos, 'b'));
+  assert.deepEqual(settle(move(shielded, 'g7', 'h7').state).result, { winner: 'w', reason: 'mate' });
+});
+
+test('Быстрый Щит без возможности завершить ход не отменяет пат', () => {
+  const st = game('7k/5Q2/6K1/8/8/8/p7/R7', { w: [], b: ['shield'] }, { w: 0, b: 3 }, { turn: 'b' });
+  assert.ok(!inCheck(st, 'b'));
+  assert.ok(!has(st, 'shield', 'a2'));
+  assert.deepEqual(settle(st).result, { winner: null, reason: 'stalemate' });
+});
+
+test('Нельзя оставить короля под шахом после сгорания блокирующей фигуры на лаве', () => {
+  let st = game('k2r4/8/8/8/3N4/8/P7/3K3', { w: ['shield', 'meteor'], b: [] }, { w: 9, b: 0 }, { chaos: true });
+  st.chaos.lava = 3;
+  assert.ok(!inCheck(st, 'w'));
+  assert.ok(!legalActions(st).some(a => a.k === 'm' && a.from === q('a2')));
+  assert.ok(!legalActions(st).some(a => a.k === 'c' && a.id === 'meteor'));
+  st = card(st, 'shield', 'd4').state;
+  st = move(st, 'a2', 'a3').state;
+  assert.ok(st.board[q('d4')]);
+  assert.ok(!inCheck(st, 'w'));
+});
+
+test('Свой метеор может вскрыть мат своему королю на начале хода', () => {
+  const pos = game('k5rr/8/8/8/8/8/5b1N/7K', { w: [], b: [] }, { w: 0, b: 0 },
+    { meteors: [{ owner: 'w', c: q('h3'), at: 0 }] });
+  assert.equal(pos.board[q('h2')], null);
+  assert.ok(inCheck(pos, 'w'));
+  assert.deepEqual(settle(pos).result, { winner: 'b', reason: 'mate' });
+});
+
+test('Старый повтор проигрывает сохранённые действия после эффекта', () => {
+  const pos = game('7k/p4K1b/7Q/8/8/8/P7/8', { w: ['meteor'], b: [] }, { w: 9, b: 0 }, { replay: true });
+  const marked = card(pos, 'meteor', 'g8').state;
+  const impact = move(marked, 'a7', 'a6').state;
+  assert.ok(inCheck(impact, 'b'));
+  assert.equal(impact.result, null);
+  assert.deepEqual(settle(move(impact, 'a2', 'a3').state).result, { winner: 'w', reason: 'mate' });
+});

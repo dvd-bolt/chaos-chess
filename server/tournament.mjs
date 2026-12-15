@@ -56,19 +56,18 @@ export function openTournaments(db, fx, now = () => Date.now()) {
     await fx.edit(t.chat, t.msg, regText(t) + '\n\n✅ Все в сборе — начинаем!', []).catch(() => {});
     await fx.post(t.chat, `${bracket(t)}\n\nИгроки, жмите свою пару — партия начнётся, когда зайдёте оба. На явку ${MATCH_MS / 60000} минут. Ничья — проходит игравший чёрными.`, roundKb(t)).catch(e => fx.log?.('турнир: пост', e.message));
   }
-  async function advance(t) {
+  function prepareAdvance(t) {
     const R = t.rounds.at(-1);
-    if (R.some(m => !m.winner)) return save(t);
+    if (R.some(m => !m.winner)) { save(t); return null; }
     if (R.length === 1) {
       t.status = 'done'; save(t);
       const w = R[0].winner;
       fx.award(w, name(t, w), 'Чемпион турнира');
-      await fx.post(t.chat, `${bracket(t)}\n\n👑 <b>Победитель — ${esc(name(t, w))}!</b> Титул «Чемпион турнира» уже в игре.\nЕщё турнир: /tournament`, []).catch(() => {});
-      return;
+      return { kind: 'done', html: `${bracket(t)}\n\n👑 <b>Победитель — ${esc(name(t, w))}!</b> Титул «Чемпион турнира» уже в игре.\nЕщё турнир: /tournament`, kb: [] };
     }
     makeRound(t, Array.from({ length: R.length / 2 }, (_, i) => [R[2 * i].winner, R[2 * i + 1].winner]));
     save(t);
-    await fx.post(t.chat, `${bracket(t)}\n\n${roundTitle(t, t.rounds.length - 1)}! Жмите свою пару.`, roundKb(t)).catch(() => {});
+    return { kind: 'round', html: `${bracket(t)}\n\n${roundTitle(t, t.rounds.length - 1)}! Жмите свою пару.`, kb: roundKb(t) };
   }
   function find(code) {
     for (const r of S.active.all()) {
@@ -95,7 +94,13 @@ export function openTournaments(db, fx, now = () => Date.now()) {
       if (S.inChat.get(chat)) return { error: 'В этом чате уже идёт турнир. Дождитесь конца или отмените его кнопкой.' };
       const id = Number(S.ins.run(chat, size, 'reg', JSON.stringify({ creator: from.id, players: [], rounds: [] }), now()).lastInsertRowid);
       const t = load(S.get.get(id));
-      t.msg = await fx.post(chat, regText(t), regKb(t));
+      try {
+        t.msg = await fx.post(chat, regText(t), regKb(t));
+      } catch (e) {
+        t.status = 'cancel'; save(t);
+        fx.log?.('турнир: не удалось опубликовать регистрацию', e.message);
+        return { error: 'Не удалось опубликовать турнир в чате.' };
+      }
       save(t);
       return { t };
     },
@@ -132,6 +137,7 @@ export function openTournaments(db, fx, now = () => Date.now()) {
     arrive(code, tg) {
       const f = find(code); if (!f) return 'Матч не найден или уже сыгран';
       if (f.m.a !== tg && f.m.b !== tg) return 'Это турнирная партия других игроков';
+      if (f.m.gid) return 'Эта партия уже идёт';
       f.m.arrived[tg] = now(); save(f.t);
       return null;
     },
@@ -142,8 +148,11 @@ export function openTournaments(db, fx, now = () => Date.now()) {
       const { t, m } = f;
       if (reason === 'server') { m.gid = null; m.arrived = {}; m.ready = now(); save(t); return; }
       m.winner = winner || black; if (!winner) m.note = 'ничья, прошли чёрные';
-      await fx.post(t.chat, `⚔ ${esc(name(t, m.a))} — ${esc(name(t, m.b))}: проходит <b>${esc(name(t, m.winner))}</b>${m.note ? ` (${m.note})` : ''}`, []).catch(() => {});
-      await advance(t);
+      const matchMsg = `⚔ ${esc(name(t, m.a))} — ${esc(name(t, m.b))}: проходит <b>${esc(name(t, m.winner))}</b>${m.note ? ` (${m.note})` : ''}`;
+      // Сохраняем результат и следующий раунд синхронно ДО сетевых вызовов, чтобы исключить гонку между матчами.
+      const next = prepareAdvance(t);
+      await fx.post(t.chat, matchMsg, []).catch(() => {});
+      if (next) await fx.post(t.chat, next.html, next.kb).catch(() => {});
     },
     // Раз в минуту: неявки и протухшая регистрация.
     async tick() {
@@ -155,17 +164,21 @@ export function openTournaments(db, fx, now = () => Date.now()) {
           continue;
         }
         if (t.status !== 'play') continue;
-        let changed = false;
+        const posts = [];
         for (const m of t.rounds.at(-1)) {
           if (m.winner || m.gid || now() - m.ready < MATCH_MS) continue;
           const came = [m.a, m.b].filter(x => m.arrived[x]);
           if (came.length === 1) { m.winner = came[0]; m.note = 'соперник не пришёл'; }
           else if (!came.length) { m.winner = crypto.randomInt(2) ? m.a : m.b; m.note = 'никто не пришёл, жребий'; }
           else { m.winner = m.arrived[m.a] <= m.arrived[m.b] ? m.a : m.b; m.note = 'партия не началась, прошёл пришедший первым'; }
-          changed = true;
-          await fx.post(t.chat, `⏱ ${esc(name(t, m.a))} — ${esc(name(t, m.b))}: проходит <b>${esc(name(t, m.winner))}</b> (${m.note})`, []).catch(() => {});
+          fx.onTimeout?.(m.code);
+          posts.push(`⏱ ${esc(name(t, m.a))} — ${esc(name(t, m.b))}: проходит <b>${esc(name(t, m.winner))}</b> (${m.note})`);
         }
-        if (changed) await advance(t);
+        if (posts.length) {
+          const next = prepareAdvance(t);
+          for (const msg of posts) await fx.post(t.chat, msg, []).catch(() => {});
+          if (next) await fx.post(t.chat, next.html, next.kb).catch(() => {});
+        }
       }
     },
     bracket,

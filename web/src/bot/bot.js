@@ -11,7 +11,7 @@ export const CV = { shield: 25, wall: 20, ritual: 15, blink: 35, hook: 45, stasi
   foresight: 30, storm: 70, forge: 55, phoenix: 65 };
 const MATE = 1e6;
 // карты, которые бот рассматривает внутри дерева перебора (эффект мгновенный и важен тактически)
-const TACTICAL = new Set(['lightning', 'hook', 'blink', 'shield', 'stasis', 'polymorph', 'ghost', 'shockwave', 'storm', 'harpoon', 'leap', 'ward', 'frost']);
+const TACTICAL = new Set(['lightning', 'hook', 'blink', 'shield', 'wall', 'bastion', 'swap', 'stasis', 'polymorph', 'ghost', 'shockwave', 'storm', 'harpoon', 'leap', 'ward', 'frost']);
 
 export const LEVELS = {
   novice: { depth: 1, q: 1, noise: 90, blunder: 0.2, cardsPerId: 2, quickTop: 2 },
@@ -120,6 +120,7 @@ function qsearch(st, alpha, beta, qd, ctx) {
     }
     return best;
   }
+  if ((++ctx.nodes & 127) === 0 && ctx.deadline && now() > ctx.deadline) throw new Timeout();
   const stand = evaluate(st, st.turn);
   if (qd <= 0) return stand;
   if (stand >= beta) return stand;
@@ -127,6 +128,7 @@ function qsearch(st, alpha, beta, qd, ctx) {
   const caps = genMoves(st, st.turn, true).filter(m => moveIsSafe(st, m, st.turn))
     .sort((a, b) => score(st, b) - score(st, a));
   for (const m of caps) {
+    if ((++ctx.nodes & 127) === 0 && ctx.deadline && now() > ctx.deadline) throw new Timeout();
     let s2 = apply(st, m).state;
     if (s2.pending) { const g = greedyPending(s2); if (g) s2 = apply(s2, g).state; }
     const v = s2.turn === st.turn ? qsearch(s2, alpha, beta, qd - 1, ctx) : -qsearch(s2, -beta, -alpha, qd - 1, ctx);
@@ -139,17 +141,20 @@ function qsearch(st, alpha, beta, qd, ctx) {
 class Timeout extends Error {}
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
-function negamax(st, depth, alpha, beta, cfg, ctx) {
+function negamax(st, depth, alpha, beta, cfg, ctx, ply = 1) {
   const perId = cfg.inner || 2;
   if ((++ctx.nodes & 127) === 0 && ctx.deadline && now() > ctx.deadline) throw new Timeout();
   if (st.result) return evaluate(st, st.turn);
   if (depth <= 0 && !st.pending) { ctx.q0 = cfg.q; return qsearch(st, alpha, beta, cfg.q, ctx); }
-  const acts = actionsFor(st, TACTICAL, perId);
-  if (!acts.length) return inCheck(st, st.turn) ? -MATE + ctx.ply : 0;
+  let acts = actionsFor(st, TACTICAL, perId);
+  if (!acts.length) {
+    acts = actionsFor(st, null, 1);
+    if (!acts.length) return inCheck(st, st.turn) ? -MATE + ply : 0;
+  }
   let best = -Infinity;
   for (const a of acts) {
     const s2 = apply(st, a).state;
-    const v = s2.turn === st.turn ? negamax(s2, depth, alpha, beta, cfg, ctx) : -negamax(s2, depth - 1, -beta, -alpha, cfg, ctx);
+    const v = s2.turn === st.turn ? negamax(s2, depth, alpha, beta, cfg, ctx, ply + 1) : -negamax(s2, depth - 1, -beta, -alpha, cfg, ctx, ply + 1);
     if (v > best) best = v;
     if (v > alpha) alpha = v;
     if (alpha >= beta) break;
@@ -163,8 +168,8 @@ function rootSearch(st, acts, depth, cfg, ctx, rnd, prune) {
   for (const a of acts) {
     const s2 = apply(st, a).state;
     let v;
-    if (s2.turn === st.turn) v = negamax(s2, depth, prune ? alpha : -Infinity, Infinity, cfg, ctx);
-    else v = -negamax(s2, depth - 1, -Infinity, prune ? -alpha : Infinity, cfg, ctx);
+    if (s2.turn === st.turn) v = negamax(s2, depth, prune ? alpha : -Infinity, Infinity, cfg, ctx, 1);
+    else v = -negamax(s2, depth - 1, -Infinity, prune ? -alpha : Infinity, cfg, ctx, 1);
     if (v > alpha) alpha = v;
     // при отсечении оценки слабых ходов — лишь границы, шум к ним не добавляем
     scored.push([prune ? v : v + (rnd() - 0.5) * 2 * cfg.noise, a, v]);
@@ -179,10 +184,13 @@ export function chooseAction(st, level = 'fighter', rnd = Math.random) {
   let acts = actionsFor(st, null, cfg.cardsPerId);
   if (!acts.length) return null;
   if (acts.length === 1) return acts[0];
-  // быстрые карты: оставляем только самые полезные по статике, чтобы не умножать перебор
+  // быстрые карты: учитываем трату самой карты и маны, чтобы полезные тактические карты не отбрасывались по статике
   const base = evaluate(st, st.turn);
   const quick = acts.filter(a => a.k === 'c' && CARDS[a.id].type === 'quick')
-    .map(a => [evaluate(apply(st, a).state, st.turn) - base, a]).filter(x => x[0] > 10)
+    .map(a => {
+      const spend = (CV[a.id] || 30) * 0.3 + CARDS[a.id].cost * 4;
+      return [evaluate(apply(st, a).state, st.turn) - base + spend, a];
+    }).filter(x => x[0] >= 0)
     .sort((x, y) => y[0] - x[0]).slice(0, cfg.quickTop).map(x => x[1]);
   const main = acts.filter(a => !(a.k === 'c' && CARDS[a.id].type === 'quick'));
   acts = main.length ? main.concat(quick) : acts;

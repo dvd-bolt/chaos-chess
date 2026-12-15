@@ -20,13 +20,25 @@ export function createBot({ token, publicUrl, log = console.log, api: apiOverrid
       }
     }
   });
-  let offset = 0, stopped = false, me = null;
+  let offset = 0, stopped = false, me = null, meTimer = null;
   const playButton = (text = '♟ Играть', url = publicUrl) => ({ inline_keyboard: [[{ text, web_app: { url } }]] });
   // В группах кнопки web_app запрещены — ведём ссылкой (Mini App или бот с параметром).
   const linkButton = (text, param = '') => ({ inline_keyboard: [[{ text, url: hooks.appLink ? hooks.appLink(param) : publicUrl }]] });
   const cmd = (text, name) => new RegExp(`^/${name}(@\\w+)?(\\s|$)`, 'i').test(text);
 
   async function handle(u) {
+    if (u.inline_query) {
+      const q = u.inline_query;
+      const link = hooks.challengeLink?.(q.from.id);
+      const results = link ? [{
+        type: 'article', id: 'challenge', title: 'Вызвать на партию',
+        description: 'Обычная партия с картами · 7+5 · без событий хаоса',
+        input_message_content: { message_text: 'Вызов в Chaos Chess ♟\nОбычная партия с картами · 7+5. Откройте игру по кнопке вдвоём.' },
+        reply_markup: { inline_keyboard: [[{ text: '♟ Открыть партию', url: link }]] },
+      }] : [];
+      await api('answerInlineQuery', { inline_query_id: q.id, results, is_personal: true, cache_time: 0 });
+      return;
+    }
     if (u.my_chat_member) { // бота добавили в канал или чат — сообщаем серверу
       const c = u.my_chat_member;
       hooks.membership?.(c.chat, c.new_chat_member.status, c.from);
@@ -77,6 +89,10 @@ export function createBot({ token, publicUrl, log = console.log, api: apiOverrid
       const param = text.split(' ')[1] || '', P = parseStart(param);
       hooks.started?.(m.from, param);
       const q = webQuery(param), url = q ? `${publicUrl}/${q}` : publicUrl;
+      if (P.challenge) {
+        await api('sendMessage', { chat_id: m.chat.id, text: 'Вызов в Chaos Chess. Открой игру, чтобы войти в партию.', reply_markup: playButton('♟ Открыть партию', url) });
+        return;
+      }
       const intro = '<b>Chaos Chess</b> — шахматы с заклинаниями.\n\nПритяни ферзя Крюком, обрушь Метеор, заморозь фланг. Играй с ботом, проходи Башню Хаоса, решай головоломки и зови друзей в онлайн.';
       await api('sendMessage', { chat_id: m.chat.id, parse_mode: 'HTML',
         text: P.room ? 'Тебя позвали на партию! Жми кнопку — комната откроется сама.' : P.pz !== undefined ? '🧩 Головоломка ждёт. Жми кнопку!' : P.watch ? '👀 Партия идёт прямо сейчас — жми, чтобы смотреть.' :
@@ -100,14 +116,14 @@ export function createBot({ token, publicUrl, log = console.log, api: apiOverrid
     await api('setMyCommands', { scope: { type: 'all_group_chats' }, commands: [{ command: 'tournament', description: 'Турнир на 8 игроков (или /tournament 4)' }, { command: 'help', description: 'Что это за игра' }] }).catch(e => log('команды для групп:', e.message));
     await api('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Играть', web_app: { url: publicUrl } } });
     log(`игровой бот @${me.username} готов`);
-    setInterval(() => api('getMe').then(m => { me = m; }).catch(() => {}), 10 * 60000); // подхватить включение Mini App без перезапуска
+    if (!meTimer) meTimer = setInterval(() => api('getMe').then(m => { me = m; }).catch(() => {}), 10 * 60000); // подхватить включение Mini App без перезапуска
     return me;
   }
 
   async function loop() {
     while (!stopped) {
       try {
-        const ups = await api('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'pre_checkout_query', 'my_chat_member', 'callback_query'] });
+        const ups = await api('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'pre_checkout_query', 'my_chat_member', 'callback_query', 'inline_query'] });
         for (const u of ups) { offset = u.update_id + 1; try { await handle(u); } catch (e) { log('бот: ошибка обработки', e.message); } }
       } catch (e) { log('бот: getUpdates', e.message); await new Promise(r => setTimeout(r, 5000)); }
     }
@@ -116,8 +132,16 @@ export function createBot({ token, publicUrl, log = console.log, api: apiOverrid
   return {
     handle, setup, api,
     get me() { return me; },
-    start() { setup().then(loop).catch(e => { log('бот не запустился:', e.message); }); },
-    stop() { stopped = true; },
+    start() {
+      (async () => {
+        while (!stopped) {
+          try { await setup(); break; }
+          catch (e) { log('бот не запустился, повтор через 5с:', e.message); await new Promise(r => setTimeout(r, 5000)); }
+        }
+        if (!stopped) loop();
+      })();
+    },
+    stop() { stopped = true; if (meTimer) { clearInterval(meTimer); meTimer = null; } },
     send: (chat, text, extra = {}) => api('sendMessage', { chat_id: chat, text, ...extra }),
     // Сообщение для shareMessage в Mini App: картинка результата со ссылкой на игру (Bot API 8.0).
     prepareShare: (userId, { photoUrl, caption, button, url }) => api('savePreparedInlineMessage', { user_id: userId,

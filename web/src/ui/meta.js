@@ -16,7 +16,7 @@ const EMPTY = () => ({ skins: [], boards: [], titles: [], products: [], passes: 
 export let paid = { ...EMPTY(), ...(load('cc_paid', null) || {}) };
 export function setPaid(o) { if (!o) return; paid = { ...EMPTY(), ...o }; save('cc_paid', paid); }
 const uniq = a => [...new Set(a)];
-const pass = () => passUnlocked(meta.slv, paid.passes);
+const pass = () => passUnlocked({ [seasonOf()]: 1, ...(meta.slv || {}) }, paid.passes);
 export const allSkins = () => uniq([...meta.skins, 'night', ...paid.skins, ...pass().skins]); // «Ночь» — открыта всем
 export const allBoards = () => uniq([...meta.boards, ...paid.boards, ...pass().boards]);
 export const allTitles = () => uniq([...meta.titles, ...paid.titles, ...pass().titles]);
@@ -43,6 +43,15 @@ for (const [k, v] of Object.entries(fresh())) if (meta[k] === undefined) meta[k]
 // ветеранам (владельцу и первым тестерам) Набор 2 открывается сразу — чтобы попробовать новинку
 if (meta.veteran && !meta.storm2) { for (const id of CARD_IDS) if (!meta.unlocked.includes(id)) meta.unlocked.push(id); meta.storm2 = true; }
 export const saveMeta = () => save('cc_meta', meta);
+export function mergeRemoteMeta(remote) {
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return false;
+  if (typeof remote.xp !== 'number' || remote.xp <= meta.xp) return false;
+  const keepDraft = meta.draft;
+  Object.assign(meta, fresh(), remote);
+  if (!meta.draft && keepDraft) meta.draft = keepDraft;
+  saveMeta();
+  return true;
+}
 saveMeta();
 
 export const isUnlocked = id => meta.unlocked.includes(id);
@@ -65,7 +74,7 @@ function rng(seed) { return () => ((seed = (seed * 16807) % 2147483647) / 214748
 export function questsToday() {
   const day = puzzleDay();
   if (!meta.quests || meta.quests.day !== day) {
-    const r = rng(day * 7919 + 13), ids = Object.keys(QUESTS), pick = [];
+    const r = rng((Math.abs(day * 7919 + 13) % 2147483646) + 1), ids = Object.keys(QUESTS), pick = [];
     while (pick.length < 3) { const id = ids[Math.floor(r() * ids.length)]; if (!pick.includes(id)) pick.push(id); }
     const card = meta.unlocked[Math.floor(r() * meta.unlocked.length)];
     meta.quests = { day, list: pick.map(id => ({ id, p: 0, done: false, card: id === 'card3' ? card : undefined })) };
@@ -193,6 +202,7 @@ export function onArchivePuzzle(hints = 0) {
 }
 export function onDraftRun(wins) {
   const out = [];
+  if (wins > 0) addXp(out, wins * 30, 'драфт');
   meta.draftBest = Math.max(meta.draftBest, wins);
   if (wins >= 3) achieve(out, 'draft3'); if (wins >= 7) achieve(out, 'draft7');
   saveMeta(); return out;
@@ -205,13 +215,13 @@ export function onLeague(idx) {
 export function onCharged() { const out = []; achieve(out, 'charged'); saveMeta(); return out; }
 
 // ---------- драфт ----------
-// Забег: 20 выборов «1 из 3» из всех 22 карт (лимиты копий соблюдаются), потом партии против ботов до 3 поражений или 7 побед.
+// Забег: 20 выборов «1 из 3» из всех 34 карт (лимиты копий соблюдаются), потом партии против ботов до 3 поражений или 7 побед.
 export const DRAFT_BOTS = ['novice', 'novice', 'fighter', 'fighter', 'fighter', 'master', 'master', 'master', 'master', 'master'];
 export function draftOptions(picks, seed) {
-  const r = rng(seed + picks.length * 101 + 7), lim = id => (CARDS[id].rarity === 'legendary' ? 1 : CARDS[id].rarity === 'common' ? 3 : 2);
+  const r = rng((Math.abs(seed + picks.length * 101 + 7) % 2147483646) + 1), lim = id => (CARDS[id].rarity === 'legendary' ? 1 : CARDS[id].rarity === 'common' ? 3 : 2);
   const ok = CARD_IDS.filter(id => picks.filter(x => x === id).length < lim(id) && !(CARDS[id].rarity === 'legendary' && picks.some(x => CARDS[x].rarity === 'legendary')));
   const out = [];
   while (out.length < 3 && out.length < ok.length) { const id = ok[Math.floor(r() * ok.length)]; if (!out.includes(id)) out.push(id); }
   return out;
 }
-export const botDeckFor = r => Object.values(PRESETS)[Math.floor(r * 4)].deck;
+export const botDeckFor = r => { const list = Object.values(PRESETS); return list[Math.floor(r * list.length) % list.length].deck; };

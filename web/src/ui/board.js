@@ -1,6 +1,6 @@
 // Отрисовка доски на canvas: пиксельное масштабирование, анимации событий движка, частицы и эффекты.
 import { zone3, zoneOf, stasisSquares } from '../engine/cards.js';
-import { inCheck, kingSq, attacked, LAVA, KG, idx, inb, opp } from '../engine/rules.js';
+import { inCheck, kingSq, fogHidden, LAVA } from '../engine/rules.js';
 import { sfx } from './sfx.js';
 import { haptic } from './tg.js';
 
@@ -36,11 +36,11 @@ export class BoardView {
     b.width = b.height = this.cv.width;
     const g = b.getContext('2d'); g.imageSmoothingEnabled = false;
     const k = this.k, o = this.o, T = this.tile;
-    // каменная рамка доски (стиль v0.4): камень, светлая фаска сверху-слева, тёмная снизу-справа
-    g.fillStyle = '#4a5468'; g.fillRect(o - 3 * k, o - 3 * k, 8 * T + 6 * k, 8 * T + 6 * k);
-    g.fillStyle = '#6f7d92'; g.fillRect(o - 3 * k, o - 3 * k, 8 * T + 6 * k, k); g.fillRect(o - 3 * k, o - 3 * k, k, 8 * T + 6 * k);
-    g.fillStyle = '#2a3040'; g.fillRect(o - 3 * k, o + 8 * T + 2 * k, 8 * T + 6 * k, k); g.fillRect(o + 8 * T + 2 * k, o - 3 * k, k, 8 * T + 6 * k);
-    g.fillStyle = '#141822'; g.fillRect(o - k, o - k, 8 * T + 2 * k, 8 * T + 2 * k);
+    // каменная рамка доски (стиль «Тяжёлый камень»): сланцевая фаска и жёсткая обводка
+    g.fillStyle = '#424b60'; g.fillRect(o - 3 * k, o - 3 * k, 8 * T + 6 * k, 8 * T + 6 * k);
+    g.fillStyle = '#66738c'; g.fillRect(o - 3 * k, o - 3 * k, 8 * T + 6 * k, k); g.fillRect(o - 3 * k, o - 3 * k, k, 8 * T + 6 * k);
+    g.fillStyle = '#262c3b'; g.fillRect(o - 3 * k, o + 8 * T + 2 * k, 8 * T + 6 * k, k); g.fillRect(o + 8 * T + 2 * k, o - 3 * k, k, 8 * T + 6 * k);
+    g.fillStyle = '#0c0e14'; g.fillRect(o - k, o - k, 8 * T + 2 * k, 8 * T + 2 * k);
     const th = (this.theme !== 'classic' && this.A.boards?.[this.theme]) || this.A.tiles;
     for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) g.drawImage((r + f) % 2 ? th.dark : th.light, o + f * T, o + r * T, T, T);
     this.bg = b;
@@ -73,12 +73,19 @@ export class BoardView {
       const fl = { p, x: x0, y: y0, x0, y0, x1, y1, to: m.to }; fls.push(fl); this.floaters.push(fl);
     }
     return this.tween(ms, t => { const e = ease(t); for (const f of fls) { f.x = f.x0 + (f.x1 - f.x0) * e; f.y = f.y0 + (f.y1 - f.y0) * e; } })
-      .then(() => { for (const f of fls) { this.floaters.splice(this.floaters.indexOf(f), 1); D.board[f.to] = f.p; this.dust(f.to); } });
+      .then(() => { for (const f of fls) { const j = this.floaters.indexOf(f); if (j >= 0) this.floaters.splice(j, 1); if (this.disp === D) { D.board[f.to] = f.p; this.dust(f.to); } } });
   }
   ring(i, col, ms = 450, r0 = 0.3, r1 = 2) {
     const [x, y] = this.center(i);
     const r = { x, y, col, rad: 0, a: 1 }; this.rings.push(r);
-    return this.tween(ms, t => { r.rad = (r0 + (r1 - r0) * ease(t)) * this.tile; r.a = 1 - t; }).then(() => this.rings.splice(this.rings.indexOf(r), 1));
+    return this.tween(ms, t => { r.rad = (r0 + (r1 - r0) * ease(t)) * this.tile; r.a = 1 - t; }).then(() => { const j = this.rings.indexOf(r); if (j >= 0) this.rings.splice(j, 1); });
+  }
+  cancelAnims() {
+    const anims = this.anims.splice(0), fx = this.fx.splice(0);
+    this.parts = []; this.rings = []; this.floaters = []; this.texts = []; this.hidden.clear();
+    this.chain = null; this.dropWall = null; this.shakeAmp = 0; this.flash = 0;
+    for (const a of anims) a.res();
+    for (const f of fx) f.res();
   }
 
   // ---------- примитивы анимации ----------
@@ -142,7 +149,8 @@ export class BoardView {
         const fl = { p, x: x0, y: y0 }; this.floaters.push(fl);
         sfx('move'); haptic('light');
         await this.tween(170, t => { const e = ease(t); fl.x = x0 + (x1 - x0) * e; fl.y = y0 + (y1 - y0) * e - Math.sin(t * Math.PI) * 4 * k; });
-        this.floaters.splice(this.floaters.indexOf(fl), 1);
+        const fi = this.floaters.indexOf(fl); if (fi >= 0) this.floaters.splice(fi, 1);
+        if (this.disp !== D) return;
         const victim = D.board[ev.to];
         if (victim) { this.burst(victim, ev.to); this.shake(2); sfx('capture'); haptic('medium'); }
         D.board[ev.to] = p;
@@ -164,6 +172,7 @@ export class BoardView {
           else haptic('heavy');
         }
         delete D.shield[ev.piece.id]; delete D.frozen[ev.piece.id];
+        if (D.shackled) delete D.shackled[ev.piece.id];
         D.marks = D.marks.filter(m => m.id !== ev.piece.id);
         return this.wait(ev.cause === 'meteor' ? 30 : 120);
       }
@@ -197,7 +206,8 @@ export class BoardView {
         const fl = { p, x: ex - T / 2, y: ey - T / 2 }; this.floaters.push(fl);
         sfx('pull'); haptic('medium');
         await this.tween(300, t => { const e = ease(t); this.chain.x = ex + (dx - ex) * e; this.chain.y = ey + (dy - ey) * e; fl.x = this.chain.x - T / 2; fl.y = this.chain.y - T / 2; });
-        this.floaters.splice(this.floaters.indexOf(fl), 1); this.chain = null;
+        const fi = this.floaters.indexOf(fl); if (fi >= 0) this.floaters.splice(fi, 1); this.chain = null;
+        if (this.disp !== D) return;
         D.board[ev.to] = p; this.shake(2); this.dust(ev.to);
         return this.wait(120);
       }
@@ -512,18 +522,7 @@ export class BoardView {
   }
   trapVisible(owner) { return this.showTraps === 'all' || owner === this.viewer; }
   // Туман войны: видно только свои фигуры, клетки рядом с ними и под их ударом.
-  fogSet(D) {
-    if (!D.chaos || !(D.chaos.fog > D.ply) || !this.viewer) return null;
-    const me = this.viewer, vis = new Set();
-    for (let i = 0; i < 64; i++) {
-      const p = D.board[i];
-      if (p && p.s === me) { vis.add(i); for (const [dr, df] of KG) { const r = (i >> 3) + dr, f = (i & 7) + df; if (inb(r, f)) vis.add(idx(r, f)); } }
-    }
-    for (let i = 0; i < 64; i++) if (!vis.has(i) && attacked(D, i, me)) vis.add(i);
-    const out = new Set();
-    for (let i = 0; i < 64; i++) if (!vis.has(i)) out.add(i);
-    return out;
-  }
+  fogSet(D) { return fogHidden(D, this.viewer); }
 
   label(txt, x, y, color, size, centered = false) {
     const g = this.ctx;

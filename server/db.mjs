@@ -46,6 +46,11 @@ export function openDb(file) {
     closeUnfinished: q("UPDATE games SET result = 'draw', reason = 'server', ended = ? WHERE ended IS NULL"),
   };
   const hash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
+  const tx = fn => {
+    db.exec('BEGIN IMMEDIATE');
+    try { const r = fn(); db.exec('COMMIT'); return r; }
+    catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  };
 
   return {
     db,
@@ -53,15 +58,19 @@ export function openDb(file) {
     player({ token, tg, name, avatar }) {
       const now = Date.now();
       const th = token ? hash(token) : null;
-      let p = (tg && S.byTg.get(tg.id)) || (th && S.byToken.get(th));
+      const byTg = tg ? S.byTg.get(tg.id) : null;
+      const byTok = th ? S.byToken.get(th) : null;
+      // При наличии Telegram не подменяем аккаунт чужим профилем по токену общего устройства.
+      let p = byTg || (byTok && (!tg || !byTok.tg_id) ? byTok : null);
       const nm = String((tg && tg.name) || name || 'Игрок').slice(0, 32);
       const av = Number.isInteger(avatar) && avatar >= 0 && avatar < 24 ? avatar : 0;
+      const safeTh = th && (!byTok || (p && byTok.id === p.id)) ? th : null;
       if (!p) {
         const id = crypto.randomBytes(8).toString('hex');
-        S.insert.run(id, th, tg ? tg.id : null, nm, av, now, now);
+        S.insert.run(id, safeTh, tg ? tg.id : null, nm, av, now, now);
         p = S.byId.get(id);
       } else {
-        S.touch.run(now, nm, av, th, p.id);
+        S.touch.run(now, nm, av, safeTh, p.id);
         // игрок с этого устройства впервые зашёл через Telegram — привязываем аккаунт
         if (tg && !p.tg_id) S.linkTg.run(tg.id, p.id);
         p = S.byId.get(p.id);
@@ -73,18 +82,22 @@ export function openDb(file) {
     saveMulls: (id, m) => S.gameMulls.run(JSON.stringify(m), id),
     saveActs: (id, acts) => S.gameActs.run(JSON.stringify(acts), acts.length, id),
     endGame(id, result, acts, w, b) {
-      S.gameEnd.run(result.winner || 'draw', result.reason, Date.now(), JSON.stringify(acts), acts.length, id);
-      for (const [pid, side] of [[w, 'w'], [b, 'b']]) {
-        if (!pid) continue;
-        const win = result.winner === side ? 1 : 0, loss = result.winner && result.winner !== side ? 1 : 0;
-        S.stat.run(win, loss, result.winner ? 0 : 1, pid);
-      }
+      tx(() => {
+        S.gameEnd.run(result.winner || 'draw', result.reason, Date.now(), JSON.stringify(acts), acts.length, id);
+        for (const [pid, side] of [[w, 'w'], [b, 'b']]) {
+          if (!pid) continue;
+          const win = result.winner === side ? 1 : 0, loss = result.winner && result.winner !== side ? 1 : 0;
+          S.stat.run(win, loss, result.winner ? 0 : 1, pid);
+        }
+      });
     },
     getGame: id => S.gameGet.get(id),
     history: pid => S.history.all(pid, pid),
     saveDecks(pid, list) {
-      list.forEach((d, i) => S.deckPut.run(pid, i, String(d.name).slice(0, 24), JSON.stringify(d.cards), Date.now()));
-      S.deckDel.run(pid, list.length);
+      tx(() => {
+        list.forEach((d, i) => S.deckPut.run(pid, i, String(d.name).slice(0, 24), JSON.stringify(d.cards), Date.now()));
+        S.deckDel.run(pid, list.length);
+      });
     },
     decks: pid => S.decks.all(pid).map(d => ({ name: d.name, cards: JSON.parse(d.cards) })),
     solve: (pid, day) => S.solve.run(pid, day, Date.now()),

@@ -65,6 +65,33 @@ export function inCheck(st, s) {
   return k >= 0 && attacked(st, k, opp(s));
 }
 
+// Туман войны: клетки, скрытые от стороны s (видно свои фигуры, их соседей и клетки под своим ударом).
+export function fogHidden(st, s) {
+  if (!st.chaos || !(st.chaos.fog > st.ply) || !s) return null;
+  const vis = new Set();
+  for (let i = 0; i < 64; i++) {
+    const p = st.board[i];
+    if (p && p.s === s) {
+      vis.add(i);
+      for (const [dr, df] of KG) { const r = (i >> 3) + dr, f = (i & 7) + df; if (inb(r, f)) vis.add(idx(r, f)); }
+    }
+  }
+  for (let i = 0; i < 64; i++) if (!vis.has(i) && attacked(st, i, s)) vis.add(i);
+  const out = new Set();
+  for (let i = 0; i < 64; i++) if (!vis.has(i)) out.add(i);
+  return out;
+}
+
+// Лава убирает свои незащищённые и незамороженные фигуры в конце хода и может вскрыть линию атаки.
+export function inCheckAfterLava(st, s, board = st.board) {
+  if (!lavaOn(st)) return false;
+  const burns = LAVA.filter(i => board[i]?.s === s && board[i].t !== 'K' && !isShielded(st, board[i]) && !isFrozen(st, board[i]));
+  if (!burns.length) return false;
+  const after = board.slice();
+  for (const i of burns) after[i] = null;
+  return inCheck({ ...st, board: after }, s);
+}
+
 // Псевдолегальные ходы стороны s (без проверки собственного короля).
 export function genMoves(st, s, capturesOnly = false) {
   const out = [], B = st.board, o = opp(s), cavalry = cavalryOn(st), lava = lavaOn(st);
@@ -170,7 +197,7 @@ export function moveIsSafe(st, m, s) {
   }
   const tmp = { board: nb, walls: st.walls, frozen: st.frozen };
   const k = p.t === 'K' ? m.to : kingSq(tmp, s);
-  return k < 0 || !attacked(tmp, k, opp(s));
+  return k < 0 || (!attacked(tmp, k, opp(s)) && !inCheckAfterLava(st, s, nb));
 }
 
 export function legalMoves(st, s = st.turn) {

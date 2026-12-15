@@ -52,6 +52,7 @@ function voice(part, note, t, dur) {
 
 function schedule() {
   const tr = TRACKS[cur], s16 = 60 / tr.bpm / 4;
+  if (nextT < ctx.currentTime - 0.5) nextT = ctx.currentTime + 0.05;
   while (nextT < ctx.currentTime + 0.25) {
     for (const p of tr.parts) {
       const n = p.notes[step % p.notes.length];

@@ -66,6 +66,36 @@ function client(tgId, name, extra = {}) {
   return c;
 }
 
+test('вызов из чата ждёт автора, запускает обычную партию и используется один раз', async () => {
+  updates.push({ inline_query: { id: 'challenge_test', from: { id: 9201 }, query: '', offset: '' } });
+  const [, answer] = await until(() => calls.find(([m, b]) => m === 'answerInlineQuery' && b.inline_query_id === 'challenge_test'), 'нет карточки вызова');
+  assert.equal(answer.is_personal, true);
+  assert.equal(answer.cache_time, 0);
+  assert.equal(answer.results[0].title, 'Вызвать на партию');
+  const link = new URL(answer.results[0].reply_markup.inline_keyboard[0][0].url);
+  const param = link.searchParams.get('startapp') || link.searchParams.get('start');
+  assert.match(param, /^challenge_[a-f0-9]{24}$/);
+  const code = param.slice('challenge_'.length);
+  const a = client(9201, 'Автор'), b = client(9202, 'Друг'), c = client(9203, 'Друг 2'), d = client(9204, 'Браузер', { initData: '' });
+  try {
+    await Promise.all([a, b, c, d].map(p => p.wait('welcome')));
+    d.send({ t: 'challenge', code });
+    assert.match((await d.wait('error')).msg, /Telegram/);
+    b.send({ t: 'challenge', code });
+    assert.equal((await b.wait('challengeWait')).host, false);
+    c.send({ t: 'challenge', code });
+    assert.match((await c.wait('error')).msg, /Другой игрок/);
+    a.send({ t: 'challenge', code });
+    const [sa, sb] = await Promise.all([a.wait('start'), b.wait('start')]);
+    assert.equal(sa.gid, sb.gid);
+    assert.notEqual(sa.side, sb.side);
+    assert.equal(sa.chaos, false);
+    assert.equal(sa.clock.w, 7 * 60 * 1000);
+    c.send({ t: 'challenge', code });
+    assert.match((await c.wait('error')).msg, /уже принят/);
+  } finally { for (const p of [a, b, c, d]) p.ws.close(); }
+});
+
 test('оплата доната через бота: pre_checkout, выдача, ступень «Меценат», сообщение покупателю; значок и скин видит соперник', async () => {
   const A = client(7001, 'Даритель', { look: { skin: 'amethyst', title: 'Меценат' } });
   const wA = await A.wait('welcome');
@@ -197,4 +227,26 @@ test('владелец получает всё бесплатно: пропус�
   assert.equal(Object.values(w.meta.slv)[0], 10, 'уровень сезона — максимум');
   assert.equal(w.me.skin, 'crimson'); assert.equal(w.me.title, 'Великий меценат'); assert.equal(w.me.badge, '★★★');
   O.ws.close();
+});
+
+test('сохранённые опыт и головоломки загружаются с нового устройства через Telegram-профиль', async () => {
+  const name = 'Игрок с другого устройства', id = 7213;
+  const auth = { initData: initData(id, name) };
+  const writer = client(id, name);
+  try {
+    const { pid } = await writer.wait('welcome');
+    writer.send({ t: 'saveMeta', meta: { xp: 960, puzzles: 2 } });
+    await post('/api/puzzle', { ...auth, day: 0, solved: true });
+    await post('/api/event', { ...auth, name: 'puzzle_solved', data: { day: 2 } });
+    for (let i = 0; i < 2; i++) await post('/api/event', { ...auth, name: 'puzzle_archive', data: { id: 17 } });
+    const newDevice = { ...auth, token: crypto.randomBytes(16).toString('hex') };
+    await post('/api/ping', newDevice);
+    const saved = await post('/api/profile', newDevice);
+    assert.equal(saved.pid, pid);
+    assert.equal(saved.meta.xp, 960);
+    assert.deepEqual(saved.puzzles, { done: [17], solved: [0, 2] });
+    assert.equal((await post('/api/history', newDevice)).me.name, name);
+    assert.deepEqual(await post('/api/profile', { token: newDevice.token }), { pid: null });
+    assert.deepEqual(await post('/api/profile', { initData: auth.initData + 'broken' }), { pid: null });
+  } finally { writer.ws.close(); }
 });

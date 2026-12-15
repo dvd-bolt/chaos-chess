@@ -14,7 +14,7 @@ import { settings, progress, profile, saveSettings, saveProgress, saveProfile, d
 import { Net, api, serverBase } from './net.js';
 import * as music from './music.js';
 import { resultCard, highlight, shareText } from './share.js';
-import { meta, saveMeta, levelOf, xpFor, isUnlocked, deckLocked, CARD_LEVEL, SKINS, BOARDS, questsToday, ACH, onGameEnd, onPuzzleSolved, onArchivePuzzle, onDraftRun, onLeague, onCharged, draftOptions, DRAFT_BOTS, botDeckFor, setPaid, paid, allSkins, allBoards, allTitles, SHOP_ITEMS, ITEM_SOURCE, seasonInfo } from './meta.js';
+import { meta, saveMeta, mergeRemoteMeta, levelOf, xpFor, isUnlocked, deckLocked, CARD_LEVEL, SKINS, BOARDS, questsToday, ACH, onGameEnd, onPuzzleSolved, onArchivePuzzle, onDraftRun, onLeague, onCharged, draftOptions, DRAFT_BOTS, botDeckFor, setPaid, paid, allSkins, allBoards, allTitles, SHOP_ITEMS, ITEM_SOURCE, seasonInfo } from './meta.js';
 import { FLOORS, floorGame } from '../engine/campaign.js';
 import { BOSSES } from '../engine/game.js';
 const BOTLIKE = new Set(['bot', 'tower', 'draft']);
@@ -72,6 +72,11 @@ async function ensureBoard(id) {
 // ---------- экраны и модалки ----------
 function show(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+  const bar = $('#tabbar');
+  if (bar) {
+    bar.classList.toggle('hidden', id === 'game');
+    bar.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === id));
+  }
   if (id === 'menu') { setBack(null); renderMenu(); playMusic('menu'); }
 }
 function modal(html, buttons = [], opts = {}) {
@@ -109,7 +114,7 @@ function addClose(box, fn) {
   w.append(b); box.prepend(w);
 }
 const closeModals = () => { $('#modals').innerHTML = ''; };
-function toast(txt, cls = '') { const t = el('div', 'toast ' + cls, txt); document.body.append(t); setTimeout(() => t.remove(), 2600); }
+function toast(txt, cls = '') { const t = el('div', 'toast ' + cls); t.textContent = String(txt ?? ''); document.body.append(t); setTimeout(() => t.remove(), 2600); }
 
 function cardHTML(id, extra = '', ch = null) {
   const c = CARDS[id];
@@ -130,7 +135,7 @@ function cardInfoBase(id) {
   const c = CARDS[id];
   return `<div class="ci-head"><span class="ci-cost">${c.cost}</span><b>${c.name}</b><span class="ci-type ${c.type}">${c.type === 'quick' ? '⚡ быстрая — до хода' : '★ основная — вместо хода'}</span><span class="ci-rar ${c.rarity}">${RARITY_RU[c.rarity]}</span></div><p>${c.text}</p>`;
 }
-const avatarURL = i => `assets/avatars/${(i | 0) % AVATARS}.png`;
+const avatarURL = i => `assets/avatars/${(((i | 0) % AVATARS) + AVATARS) % AVATARS}.png`;
 
 function playMusic(name) { const ctx = audioCtx(); if (ctx && settings.music) music.play(name, ctx); }
 
@@ -138,20 +143,23 @@ function playMusic(name) { const ctx = audioCtx(); if (ctx && settings.music) mu
 function renderMenu() {
   const w = Object.values(progress.wins).reduce((a, b) => a + b, 0), l = Object.values(progress.losses).reduce((a, b) => a + b, 0);
   const nm = profile.name || userName();
-  $('#menu-stats').textContent = w + l ? `Побед над ботом: ${w} · поражений: ${l}` : (nm ? `Привет, ${nm}!` : '');
+  $('#menu-stats').textContent = w + l ? `Побед над ботом: ${w} · поражений: ${l}` : '';
+  $('#menu-name').textContent = nm || 'Игрок';
   $('#btn-tutorial').classList.toggle('new', progress.lessons.length < LESSONS.length);
+  $('#tut-sub').textContent = progress.lessons.length >= LESSONS.length ? 'Пройдено' : `${progress.lessons.length}/${LESSONS.length} уроков`;
   const day = puzzleDay(), P = progress.puzzle;
   $('#btn-puzzle').classList.toggle('new', !P.solved.includes(day));
-  $('#btn-puzzle').querySelector('small').textContent = P.streak > 1 && P.last >= day - 1 ? `серия ${P.streak} дн.` : `решено ${(P.done || []).length}`;
-  $('#menu-deck').textContent = `Колода: ${currentDeck().name}`;
+  $('#btn-puzzle').querySelector('small').textContent = P.streak > 1 && P.last >= day - 1 ? `Серия ${P.streak} дн.` : 'Мат за ход';
+  $('#menu-deck-name').textContent = currentDeck().name;
   $('#menu-ava').style.backgroundImage = `url(${avatarURL(profile.avatar)})`;
   $('.ver').textContent = VERSION;
-  $('#btn-bot').innerHTML = `Против бота<small>${LEVEL_RU[settings.botLevel || 'fighter']}</small>`;
+  $('#bot-sub').textContent = LEVEL_RU[settings.botLevel || 'fighter'];
   const { L, pct } = xpBar();
-  $('#menu-lvl').innerHTML = `<b>${L}</b><span class="mb"><i style="width:${pct}%"></i></span>`;
+  $('#menu-lvl').textContent = `ур. ${L}`;
+  $('#menu-xp').style.width = `${pct}%`;
   const q = questsToday(); $('#btn-quests').classList.toggle('new', q.some(x => !x.done));
-  $('#btn-tower').querySelector('small').textContent = meta.tower >= 15 ? 'башня покорена' : `этаж ${meta.tower + 1} из 15`;
-  const lk = CARD_IDS.length - meta.unlocked.length; $('#btn-coll').querySelector('small').textContent = lk ? `закрыто карт: ${lk}` : 'всё открыто';
+  $('#tower-sub').textContent = meta.tower >= FLOORS.length ? 'Башня покорена' : `Этаж ${meta.tower + 1} из ${FLOORS.length}`;
+  $('#tower-bar').style.width = `${Math.max(7, Math.round(100 * meta.tower / FLOORS.length))}%`;
 }
 
 // Окно с переключателями: «название — значение», нажатие меняет значение прямо в окне.
@@ -262,10 +270,11 @@ function renderDecks() {
     $('#decks-title').textContent = 'Колоды';
     const cur = currentDeck().key;
     for (const d of deckList()) {
-      const row = el('div', 'deck-row' + (d.key === cur ? ' cur' : ''), `<div class="deck-icons">${[...new Set(d.cards)].slice(0, 5).map(id => `<img src="assets/icons/${id}.png">`).join('')}</div>
-        <div class="deck-info"><b>${esc(d.name)}</b><small>${deckLocked(d.cards).length ? '🔒 нужно открыть: ' + deckLocked(d.cards).map(id => CARDS[id].name).join(', ') : esc(d.desc)}</small></div>`);
-      const pick = el('button', 'btn small' + (d.key === cur ? ' hot' : ''), d.key === cur ? '✔' : 'Играть');
-      pick.onclick = e => { e.stopPropagation(); if (deckLocked(d.cards).length) { sfx('error'); return toast('В колоде есть закрытые карты'); } settings.deck = d.key; saveSettings(); sfx('select'); renderDecks(); };
+      const locked = deckLocked(d.cards);
+      const row = el('div', 'deck-row' + (d.key === cur ? ' cur' : '') + (locked.length ? ' locked' : ''), `<div class="deck-icons">${[...new Set(d.cards)].slice(0, 5).map(id => `<img src="assets/icons/${id}.png">`).join('')}</div>
+        <div class="deck-info"><b>${esc(d.name)}</b><small>${locked.length ? 'Нужно открыть: ' + locked.map(id => CARDS[id].name).join(', ') : esc(d.desc)}</small></div>`);
+      const pick = el('button', 'btn small' + (d.key === cur ? ' hot' : locked.length ? ' ghost' : ''), d.key === cur ? '✔' : locked.length ? 'Закрыто' : 'Играть');
+      pick.onclick = e => { e.stopPropagation(); if (locked.length) { sfx('error'); return toast('В колоде есть закрытые карты'); } settings.deck = d.key; saveSettings(); sfx('select'); renderDecks(); };
       row.append(pick);
       row.onclick = () => { sfx('select'); deckEdit = { idx: d.preset ? null : d.idx, name: d.preset ? d.name + ' (копия)' : d.name, cards: d.cards.slice(), preset: d.preset }; renderDecks(); };
       box.append(row);
@@ -288,7 +297,20 @@ function renderDecks() {
   const grid = el('div', 'deck-grid');
   for (const id of CARD_IDS) {
     const n = cnt[id] || 0, lim = copyLimit(id), open = isUnlocked(id);
-    const cell = el('div', 'deck-cell' + (n ? ' has' : '') + (open ? '' : ' lock'), cardHTML(id, n >= lim ? 'max' : '') + (open ? `<span class="cnt">${n}/${lim}</span>` : `<span class="why">ур. ${CARD_LEVEL[id]}</span>`));
+    const cell = el('div', 'deck-cell' + (n ? ' has' : '') + (open ? '' : ' lock'), cardHTML(id, n >= lim ? 'max' : ''));
+    const foot = el('div', 'deck-foot');
+    if (open) {
+      foot.append(el('span', 'cnt' + (n ? ' on' : ''), `${n}/${lim}`));
+      if (n) {
+        const m = el('button', 'minus', '−');
+        m.type = 'button';
+        m.onclick = e => { e.stopPropagation(); D.cards.splice(D.cards.lastIndexOf(id), 1); sfx('select'); renderDecks(); };
+        foot.append(m);
+      }
+    } else {
+      foot.append(el('span', 'why', `ур. ${CARD_LEVEL[id]}`));
+    }
+    cell.append(foot);
     let pressT = null, long = false;
     cell.onpointerdown = () => { long = false; pressT = setTimeout(() => { long = true; modal(cardInfoHTML(id), [['Закрыть', null]], { dismiss: true }); }, 450); };
     cell.onpointerup = cell.onpointerleave = () => clearTimeout(pressT);
@@ -298,7 +320,6 @@ function renderDecks() {
       if (n >= lim || D.cards.length >= DECK_SIZE || (CARDS[id].rarity === 'legendary' && D.cards.some(x => CARDS[x].rarity === 'legendary'))) { sfx('error'); haptic('error'); return; }
       D.cards.push(id); sfx('draw'); haptic('select'); renderDecks();
     };
-    if (n) { const m = el('button', 'minus', '−'); m.onclick = e => { e.stopPropagation(); D.cards.splice(D.cards.lastIndexOf(id), 1); sfx('select'); renderDecks(); }; cell.append(m); }
     grid.append(cell);
   }
   box.append(grid);
@@ -339,8 +360,8 @@ const isHumanTurn = () => G && !G.st.result && !G.over && G.mode !== 'replay' &&
 
 function resetView(st) {
   handKey = ''; document.querySelectorAll('.mana').forEach(m => { delete m.dataset.n; });
-  view.setState(st); view.last = null; view.parts = []; view.hints = emptyHints(); view.rings = [];
-  view.floaters = []; view.hidden.clear(); view.fx = []; view.texts = []; view.chain = null; view.dropWall = null; view.sel = -1;
+  view.cancelAnims();
+  view.setState(st); view.last = null; view.hints = emptyHints(); view.sel = -1;
 }
 
 async function newGame(opts) {
@@ -444,7 +465,16 @@ function defaultStatus() {
   if (inCheck(G.st, S) && (G.mode === 'local' || S === G.human)) return 'Шах! Закрой короля: ход или карта, которая его защищает';
   return G.st.quick ? 'Теперь ход фигурой или ★ карта' : 'Твой ход: фигура или карта';
 }
-function setStatus(t, cls = '') { const s = $('#status'); s.textContent = t || ''; s.className = cls; }
+function setStatus(t, cls = '') {
+  const s = $('#status');
+  s.className = 'status-strip slab-inset' + (cls ? ' ' + cls : '');
+  s.textContent = '';
+  if (!t) return;
+  if (!cls && G && isHumanTurn()) s.append(el('span', 'turn-sq'));
+  const span = document.createElement('span');
+  span.textContent = t;
+  s.append(span);
+}
 function actions() { return G.acts || (G.acts = legalActions(G.st)); }
 
 // Довыборы в рамках хода: сброс (Озарение), дар хаоса, шаг Марша.
@@ -456,7 +486,11 @@ async function promptPending() {
     const pick = await modal(`<h2>${P.k === 'discard' ? 'Озарение' : 'Дар хаоса'}</h2><p>${P.k === 'discard' ? 'Выбери карту, которую сбросить.' : 'Выбери карту себе в руку.'}</p>`, [], {
       onOpen: (box, done) => {
         const row = el('div', 'mull pick');
-        for (const a of opts) { const d = el('div', 'mull-card', cardHTML(a.id) + `<small>${CARDS[a.id].name}</small>`); d.onclick = () => { sfx('card'); done(a); }; row.append(d); }
+        for (const a of opts) {
+          const ch = P.k === 'discard' ? (G.st.hand[G.st.turn].find(c => c.uid === a.uid)?.ch ?? null) : null;
+          const d = el('div', 'mull-card', cardHTML(a.id, '', ch) + `<small>${CARDS[a.id].name}</small>`);
+          d.onclick = () => { sfx('card'); done(a); }; row.append(d);
+        }
         box.append(row);
       } });
     if (pick && G && G.st.pending) doAction(pick);
@@ -501,12 +535,19 @@ function renderHUD(hideHand = false) {
     const mana = hud.querySelector('.mana'), n = st.mana[s], prev = Number(mana.dataset.n ?? -1);
     if (prev !== n) { // меняем только кристаллы, а «прыгают» лишь новые
       mana.dataset.n = n; mana.innerHTML = '';
-      for (let i = 0; i < Math.min(9, Math.max(7, n)); i++) mana.append(el('i', i < n ? (i >= 7 ? 'on over' : 'on') + (prev >= 0 && i >= prev ? ' pop' : '') : ''));
-      if (n > 9) mana.append(el('b', 'mana-more', `+${n - 9}`));
+      for (let i = 0; i < 7; i++) mana.append(el('i', i < n ? (n > 7 ? 'on over' : 'on') + (prev >= 0 && i >= prev ? ' pop' : '') : ''));
+      const mv = hud.querySelector('.mana-val');
+      if (mv) { mv.textContent = `${n}/7`; mv.classList.toggle('over', n > 7); }
     }
-    hud.querySelector('.backs').textContent = pos === 'top' ? `🂠 ${st.hand[s].length}` : `колода ${st.deck[s].length}`;
+    const backs = hud.querySelector('.backs'), cnt = pos === 'top' ? st.hand[s].length : st.deck[s].length;
+    if (backs.dataset.n !== String(cnt)) {
+      backs.dataset.n = String(cnt);
+      backs.innerHTML = `<img src="assets/cards/_back.png" alt=""><span>${cnt}</span>`;
+    }
     hud.classList.toggle('active', st.started && !st.result && st.turn === s);
   }
+  const hc = $('#hand-cnt');
+  if (hc) hc.innerHTML = `Рука <b>${st.hand[bot].length}/5</b>`;
   $('#hud-top').classList.toggle('offline', !!(G.mode === 'online' && G.oppOffline));
   $('#btn-emote').style.display = G.mode === 'online' ? '' : 'none';
   $('#btn-last').style.display = canReplayTurn() ? '' : 'none';
@@ -551,15 +592,19 @@ function renderHand(hide = false) {
   const s = G ? bottomSide() : 'w', st = G && G.st;
   const visible = G && G.mode !== 'replay' && (G.mode === 'local' || s === G.human) && !(hide && G.mode === 'local' && G.st.turn !== s);
   const myTurn = visible && !hide && isHumanTurn() && st.turn === s && !G.busy && !st.pending;
-  const playable = new Set(myTurn ? actions().filter(a => a.k === 'c').map(a => a.id) : []);
-  const cards = visible ? st.hand[s].filter(c => CARDS[c.id]) : [];
-  const key = [s, hide, G && G.sel && G.sel.uid, G && G.mode === 'tutorial' && G.lesson, G && G.mode === 'puzzle' && (G.puzzle.hint || 0), ...cards.map(c => c.uid + ':' + (c.ch || 0) + (playable.has(c.id) ? '+' : '-'))].join('|');
+  const handList = visible ? st.hand[s] : [];
+  const chOf = uid => handList.find(c => c.uid === uid)?.ch || 0;
+  const playKey = (id, ch) => (CARDS[id]?.charge ? `${id}:${ch || 0}` : id);
+  const playable = new Set(myTurn ? actions().filter(a => a.k === 'c').map(a => playKey(a.id, chOf(a.uid))) : []);
+  const cards = handList.filter(c => CARDS[c.id]);
+  const key = [s, hide, G && G.sel && G.sel.uid, G && G.mode === 'tutorial' && G.lesson, G && G.mode === 'puzzle' && (G.puzzle.hint || 0), ...cards.map(c => c.uid + ':' + (c.ch || 0) + (playable.has(playKey(c.id, c.ch)) ? '+' : '-'))].join('|');
   hand.classList.toggle('locked', !!hide);
   if (key === handKey && hand.children.length === cards.length) return;
   handKey = key;
   hand.innerHTML = '';
   for (const c of cards) {
-    const d = el('div', 'slot', cardHTML(c.id, playable.has(c.id) || hide ? 'ok' : 'off', c.ch || 0));
+    const canPlay = playable.has(playKey(c.id, c.ch));
+    const d = el('div', 'slot', cardHTML(c.id, canPlay || hide ? 'ok' : 'off', c.ch || 0));
     const card = d.firstChild;
     if (G.sel && G.sel.kind === 'card' && G.sel.uid === c.uid) card.classList.add('sel');
     if (G.mode === 'tutorial' && LESSONS[G.lesson].focus === c.id && !G.sel) card.classList.add('focus');
@@ -567,7 +612,7 @@ function renderHand(hide = false) {
     let pressT = null, long = false;
     card.onpointerdown = () => { long = false; pressT = setTimeout(() => { long = true; showCardInfo(c.id, null, false, c.ch || 0); haptic('select'); }, 450); };
     card.onpointerup = card.onpointerleave = () => clearTimeout(pressT);
-    card.onclick = () => { if (!long) onCard(c, playable.has(c.id)); };
+    card.onclick = () => { if (!long) onCard(c, canPlay); };
     hand.append(d);
   }
 }
@@ -640,8 +685,9 @@ function updateCardHints() {
 
 async function pickType(cands, step) {
   const types = [...new Set(cands.map(a => a.tg[step]))];
-  const s = G.st.turn === 'w' ? 'white' : 'black', names = { Q: 'queen', N: 'knight', R: 'rook', B: 'bishop' };
-  return modal('<h2>Кем стать?</h2>', types.map(t => [`<img class="promo" src="assets/pieces/${s}_${names[t]}.png"><small>${PIECE_NAME[t]}</small>`, t]), { cls: 'promo-modal', row: true });
+  if (types.length === 1) return types[0];
+  const s = G.st.turn === 'w' ? 'white' : 'black', names = { Q: 'queen', N: 'knight', R: 'rook', B: 'bishop', P: 'pawn' };
+  return modal('<h2>Кем стать?</h2>', types.map(t => [`<img class="promo" src="assets/pieces/${s}_${names[t] || 'pawn'}.png"><small>${PIECE_NAME[t]}</small>`, t]), { cls: 'promo-modal', row: true });
 }
 
 async function onSquare(i) {
@@ -724,7 +770,7 @@ async function promoChoice(ms) {
 function describe(a, st) {
   if (!a) return '';
   if (a.k === 'm') {
-    const p = st.board[a.from];
+    const p = st ? st.board[a.from] : null;
     if (a.castle) return a.castle === 'K' ? '0-0' : '0-0-0';
     return `${PIECE_RU[p?.t] || ''}${sqName(a.from)}${a.cap ? '×' : '–'}${sqName(a.to)}${a.promo ? '=' + PIECE_RU[a.promo] : ''}`;
   }
@@ -739,6 +785,7 @@ function describe(a, st) {
 async function doAction(a) {
   if (!G || G.busy) return;
   if (G.mode === 'online') return sendOnline(a);
+  const g = G;
   G.busy = true;
   const prev = G.st, side = prev.turn;
   clearSelSoft(); hideCardInfo();
@@ -750,16 +797,17 @@ async function doAction(a) {
   G.turnEv = (G.turnEv || []).concat(events);
   renderHand(true);
   await playEvents(events, side);
-  if (!G) return;
-  G.st = state; G.acts = null;
-  if (state.turn !== side && G.clock) G.clock[side] += G.clock.inc;
-  view.setState(state); renderChaos();
-  if (state.turn !== side) {
+  if (G !== g) return;
+  G.st = settle(state); G.acts = null;
+  if (G.st.turn !== side && G.clock) G.clock[side] += G.clock.inc;
+  view.setState(G.st); renderChaos();
+  if (G.st.turn !== side) {
     const all = G.turnEv; G.turnEv = [];
-    if (G.mode === 'tutorial') return lessonCheck(state, all);
-    if (G.mode === 'puzzle') return puzzleCheck(state);
+    if (G.mode === 'tutorial') return lessonCheck(G.st, all);
+    if (G.mode === 'puzzle') return puzzleCheck(G.st);
   }
-  if (state.turn === side) {
+  if (G.st.result) return endGame(G.st.result);
+  if (G.st.turn === side) {
     G.busy = false; renderHUD();
     if (vsBot(G.mode) && side !== G.human) botTurn(); else { setStatus(defaultStatus()); promptPending(); }
     return;
@@ -865,16 +913,25 @@ async function askBot(st, level) {
   if (w) {
     const id = ++workerReq;
     const r = await new Promise(res => {
-      const on = e => { if (e.data.id === id) { w.removeEventListener('message', on); res(e.data.action); } };
+      const on = e => {
+        if (e.data.id !== id) return;
+        clearTimeout(tm); w.removeEventListener('message', on);
+        res(e.data.error ? undefined : e.data.action);
+      };
+      const tm = setTimeout(() => {
+        w.removeEventListener('message', on);
+        try { w.terminate(); } catch { /* */ }
+        if (worker === w) worker = null;
+        res(undefined);
+      }, 15000);
       w.addEventListener('message', on);
       w.postMessage({ state: st, level, id });
-      setTimeout(() => res(undefined), 15000);
     });
-    if (r) return r;
+    if (r !== undefined) return r;
   }
   const { chooseAction } = await import('../bot/bot.js');
   await sleep(30);
-  return chooseAction(st, level);
+  return chooseAction(st, w ? 'novice' : level);
 }
 async function botTurn() {
   G.busy = true; G.botThinking = true;
@@ -894,7 +951,9 @@ async function botTurn() {
 // ---------- конец партии ----------
 async function endGame(result, extra = {}) {
   if (!G || G.over) return;
+  const finished = G;
   G.over = true; G.busy = true;
+  if (extra.rematch) G.rematchStatus = 'ready';
   G.st = { ...G.st, result };
   hideCardInfo(); renderHUD(true);
   const loser = result.winner ? opp(result.winner) : null;
@@ -924,7 +983,7 @@ async function endGame(result, extra = {}) {
     syncMeta(); track('game_end', { mode: G.mode, won: humanWon, plies: G.st.ply, level: G.level });
   }
   await sleep(500);
-  resultModal(result, humanWon, title, stats);
+  if (G === finished) resultModal(result, humanWon, title, stats);
 }
 
 // Яркий момент: победа или две и больше фигур, снятых картами, — тогда «Поделиться» выходит на первый план.
@@ -934,17 +993,37 @@ function brightLine(result, humanWon, stats) {
   return (humanWon || cardKills >= 2) && ['bot', 'tower', 'draft', 'online', 'local'].includes(G.mode) ? highlight(st) : '';
 }
 async function resultModal(result, humanWon, title, stats) {
+  const finished = G;
+  const rematch = !!finished.rematchStatus;
   const s = stats, moves = Math.ceil(G.st.ply / 2), bright = brightLine(result, humanWon, stats);
-  const again = [G.mode === 'tower' ? (humanWon && G.opts.floor < FLOORS.length - 1 ? 'Следующий этаж' : 'Ещё раз') : G.mode === 'draft' ? 'К драфту' : 'Реванш', 'again', bright ? '' : 'hot'];
+  const again = [G.mode === 'tower' ? (humanWon && G.opts.floor < FLOORS.length - 1 ? 'Следующий этаж' : 'Ещё раз') : G.mode === 'draft' ? 'К драфту' : G.mode === 'online' ? 'В онлайн' : 'Реванш', 'again', bright ? '' : 'hot'];
   const share = [bright ? '📣 Похвастаться' : 'Поделиться', 'share', bright ? 'hot' : ''];
   const r = await modal(`<h2 class="${humanWon ? 'win' : result.winner ? 'lose' : ''}">${title}</h2><p>${REASON[result.reason] || ''}</p>${bright ? `<p class="hl-line">✨ ${esc(bright)}</p>` : ''}
     <table class="sum"><tr><th></th><th>Белые</th><th>Чёрные</th></tr>
     <tr><td>Сыграно карт</td><td>${s.w.cards}</td><td>${s.b.cards}</td></tr>
     <tr><td>Уничтожено фигур</td><td>${s.w.caps}</td><td>${s.b.caps}</td></tr></table>
     <p class="muted">Ходов: ${moves}${G.st.chaos ? ' · режим «Хаос»' : ''}</p>${rewardsHTML(G.rewards)}`,
-  [...(bright ? [share, again] : [again, share]), ['Повтор партии', 'replay'], ['Журнал', 'log'], ['В меню', 'menu', 'ghost']]);
-  if (r === 'log') { await showLog(); return resultModal(result, humanWon, title, stats); }
-  if (r === 'share') { await shareResult(result, humanWon, title, stats); return resultModal(result, humanWon, title, stats); }
+  [...(rematch ? [['Реванш', 'rematch', 'hot'], ['Повтор партии', 'replay'], [share[0], 'share']] : [...(bright ? [share, again] : [again, share]), ['Повтор партии', 'replay']]),
+    ['Журнал', 'log'], ['В меню', 'menu', 'ghost']], { onOpen: rematch ? (box, close) => {
+      finished.closeResult = close;
+      finished.rematchButton = box.querySelector('.btns button');
+      finished.rematchButton.onclick = () => {
+        if (!net?.open) return toast('Связь с сервером потеряна', 'warn');
+        sfx('select');
+        updateRematch(finished, 'waiting');
+        net.send({ t: 'rematch', gid: finished.gid });
+      };
+      updateRematch(finished, finished.rematchStatus);
+    } : undefined });
+  finished.closeResult = null;
+  finished.rematchButton = null;
+  if (G !== finished || r === 'next') return;
+  if (r === 'log') { await showLog(); if (G === finished) return resultModal(result, humanWon, title, stats); return; }
+  if (r === 'share') { await shareResult(result, humanWon, title, stats); if (G === finished) return resultModal(result, humanWon, title, stats); return; }
+  if (finished.rematchStatus === 'waiting' || finished.rematchStatus === 'offered') {
+    net?.send({ t: 'rematchCancel', gid: finished.gid });
+    finished.rematchStatus = 'ready';
+  }
   if (r === 'replay') return history[0] && openReplay(history[0]);
   if (r === 'again') {
     if (G.mode === 'online') return onlineMenu();
@@ -954,6 +1033,13 @@ async function resultModal(result, humanWon, title, stats) {
     return newGame({ mode: G.mode, chaos: G.opts.chaos });
   }
   G = null; show('menu');
+}
+
+function updateRematch(game, status) {
+  game.rematchStatus = status;
+  if (!game.rematchButton) return;
+  game.rematchButton.textContent = ({ waiting: 'Ждём согласия…', offered: 'Принять реванш', unavailable: 'Реванш недоступен' })[status] || 'Реванш';
+  game.rematchButton.disabled = status === 'waiting' || status === 'unavailable';
 }
 
 async function shareResult(result, humanWon, title, stats) {
@@ -986,32 +1072,36 @@ async function shareFlow({ blob = null, kind, param = '', text }) {
   const link = await linkFor(param), url = blob ? URL.createObjectURL(blob) : '';
   const file = blob && new File([blob], 'chaos-chess.png', { type: 'image/png' });
   track('share_open', { kind });
-  await modal(`<h2>Поделиться</h2>${url ? `<img class="share-img" src="${url}" alt="результат">` : ''}<p class="muted">${esc(text)}</p><p class="link-box">${esc(link)}</p>`, [], {
-    onOpen: (box, done) => {
-      const row = el('div', 'btns');
-      const add = (label, fn, cls = '') => { const b = el('button', 'btn ' + cls, label); b.onclick = () => { sfx('select'); fn(b); }; row.append(b); };
-      const viaUrl = () => { track('share', { kind, via: 'tg_url' }); openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`); };
-      if (inTelegram) {
-        if (blob && canShareMessage()) add('Отправить карточку в чат', async b => {
-          b.disabled = true; b.textContent = 'Готовим…';
-          const r = await api('/api/share', { initData: initData(), png: await blobURL(blob), caption: `${text}\n${link}`, param }).catch(() => ({}));
-          b.disabled = false; b.textContent = 'Отправить карточку в чат';
-          if (!r.id) return viaUrl();
-          const ok = await shareMessage(r.id); track('share', { kind, via: 'tg_card', ok });
-          if (ok) toast('Отправлено!');
-        }, 'hot');
-        add('Отправить ссылкой', viaUrl, blob && canShareMessage() ? '' : 'hot');
-      } else if (navigator.share) {
-        add('Поделиться', () => {
-          const data = file && navigator.canShare?.({ files: [file] }) ? { files: [file], text: `${text} ${link}` } : { text, url: link };
-          navigator.share(data).then(() => track('share', { kind, via: 'web_share' })).catch(() => {});
-        }, 'hot');
-      } else add('Отправить в Telegram', viaUrl, 'hot');
-      add('Скопировать ссылку', b => { navigator.clipboard?.writeText(`${text} ${link}`).then(() => { b.textContent = 'Скопировано ✔'; track('share', { kind, via: 'copy' }); }).catch(() => { b.textContent = 'Не вышло — выдели ссылку выше'; }); });
-      if (url) add('Скачать картинку', () => { const a = document.createElement('a'); a.href = url; a.download = 'chaos-chess.png'; a.click(); });
-      add('Назад', () => done(null), 'ghost');
-      box.append(row);
-    } });
+  try {
+    await modal(`<h2>Поделиться</h2>${url ? `<img class="share-img" src="${url}" alt="результат">` : ''}<p class="muted">${esc(text)}</p><p class="link-box">${esc(link)}</p>`, [], {
+      onOpen: (box, done) => {
+        const row = el('div', 'btns');
+        const add = (label, fn, cls = '') => { const b = el('button', 'btn ' + cls, label); b.onclick = () => { sfx('select'); fn(b); }; row.append(b); };
+        const viaUrl = () => { track('share', { kind, via: 'tg_url' }); openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`); };
+        if (inTelegram) {
+          if (blob && canShareMessage()) add('Отправить карточку в чат', async b => {
+            b.disabled = true; b.textContent = 'Готовим…';
+            const r = await api('/api/share', { initData: initData(), png: await blobURL(blob), caption: `${text}\n${link}`, param }).catch(() => ({}));
+            b.disabled = false; b.textContent = 'Отправить карточку в чат';
+            if (!r.id) return viaUrl();
+            const ok = await shareMessage(r.id); track('share', { kind, via: 'tg_card', ok });
+            if (ok) toast('Отправлено!');
+          }, 'hot');
+          add('Отправить ссылкой', viaUrl, blob && canShareMessage() ? '' : 'hot');
+        } else if (navigator.share) {
+          add('Поделиться', () => {
+            const data = file && navigator.canShare?.({ files: [file] }) ? { files: [file], text: `${text} ${link}` } : { text, url: link };
+            navigator.share(data).then(() => track('share', { kind, via: 'web_share' })).catch(() => {});
+          }, 'hot');
+        } else add('Отправить в Telegram', viaUrl, 'hot');
+        add('Скопировать ссылку', b => { navigator.clipboard?.writeText(`${text} ${link}`).then(() => { b.textContent = 'Скопировано ✔'; track('share', { kind, via: 'copy' }); }).catch(() => { b.textContent = 'Не вышло — выдели ссылку выше'; }); });
+        if (url) add('Скачать картинку', () => { const a = document.createElement('a'); a.href = url; a.download = 'chaos-chess.png'; a.click(); });
+        add('Назад', () => done(null), 'ghost');
+        box.append(row);
+      } });
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
 }
 // Позвать друга: ссылка-приглашение и ступени наград.
 async function inviteMenu() {
@@ -1038,7 +1128,10 @@ async function leaveGame() {
   if (!G) return show('menu');
   if (G.mode === 'replay') { stopReplay(); G = null; return show('menu'); }
   if (G.mode === 'watch') { net?.send({ t: 'unwatch' }); G = null; return show('menu'); }
-  if (G.over) { G = null; return show('menu'); }
+  if (G.over) {
+    if (G.closeResult) return G.closeResult('menu');
+    G = null; return show('menu');
+  }
   const m = G.mode, online = m === 'online';
   const canUndo = m === 'bot' && G.undo && G.undo.length && !G.busy && G.st.turn === G.human;
   const items = [['Продолжить', 'go', 'hot']];
@@ -1086,7 +1179,7 @@ async function leaveGame() {
   }
   if (r === 'draw') { net.send({ t: 'drawOffer' }); toast('Ничья предложена'); return; }
   if (r === 'watch') {
-    const base = (await serverBase().catch(() => '')) || location.origin, link = `${base}/?watch=${G.gid}`;
+    const link = await linkFor(`watch_${G.gid}`);
     return openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Смотри мою партию в Chaos Chess вживую')}`);
   }
   if (r === 'resign') {
@@ -1218,7 +1311,7 @@ async function puzzleCheck(state) {
       G.rewards = onPuzzleSolved(pz.streak, paidHints(P)); syncMeta(); track('puzzle_solved', { day: P.day });
     }
     let solvers = '';
-    try { const r = await api('/api/puzzle', { day: P.day, solved: first, token: deviceToken() }); if (r.solvers) solvers = `<p class="muted">Сегодня решили: ${r.solvers}</p>`; } catch { /* офлайн */ }
+    try { const r = await api('/api/puzzle', { day: P.day, solved: first, token: deviceToken(), initData: initData() }); if (r.solvers) solvers = `<p class="muted">Сегодня решили: ${r.solvers}</p>`; } catch { /* офлайн */ }
     const b = await modal(`<h2 class="win">Мат!</h2><p>Серия: ${pz.streak} дн. · рекорд ${pz.best}</p>${solvers}${first ? rewardsHTML(G.rewards) : ''}<p class="muted">Новая головоломка — завтра.</p>`,
       [['Ещё головоломки', 'more', 'hot'], ['Поделиться', 'share'], ['В меню', 'menu', 'ghost']]);
     if (b === 'more') { G = null; show('menu'); return puzzleMenu(); }
@@ -1281,12 +1374,19 @@ async function puzzleHint() {
   P.hint = next; track('puzzle_hint', { id: P.id || null, day: P.day ?? null, level: next });
   if (next === 1) {
     renderHUD();
-    setStatus(`Подсказка: нужна карта «${CARDS[cardA.id].name}»`, 'warn');
-    await modal(`<h2>Нужна карта</h2><div class="mull">${`<div class="mull-card">${cardHTML(cardA.id)}</div>`}</div><p>«${CARDS[cardA.id].name}» — ${CARDS[cardA.id].text}</p><p class="muted">Карта мигает в руке.</p>`, [['Понятно', true, 'hot']]);
+    if (cardA) {
+      setStatus(`Подсказка: нужна карта «${CARDS[cardA.id].name}»`, 'warn');
+      await modal(`<h2>Нужна карта</h2><div class="mull">${`<div class="mull-card">${cardHTML(cardA.id)}</div>`}</div><p>«${CARDS[cardA.id].name}» — ${CARDS[cardA.id].text}</p><p class="muted">Карта мигает в руке.</p>`, [['Понятно', true, 'hot']]);
+    } else {
+      setStatus('Подсказка: здесь есть мат ходом фигуры', 'warn');
+      await modal('<h2>Подсказка</h2><p>Мат ставится ходом фигуры без карты.</p>', [['Понятно', true, 'hot']]);
+    }
   } else if (next === 2) {
     view.glow = hintSquares(); renderHUD();
     const quick = line.length > 1 && line[0].k === 'c' && CARDS[line[0].id].type === 'quick';
-    const txt = `«${CARDS[cardA.id].name}» — ${sqList(cardA.tg) ? 'на ' + sqList(cardA.tg) : 'без цели'}${quick ? ', а потом ещё один ход' : ''}`;
+    const txt = cardA
+      ? `«${CARDS[cardA.id].name}» — ${sqList(cardA.tg) ? 'на ' + sqList(cardA.tg) : 'без цели'}${quick ? ', а потом ещё один ход' : ''}`
+      : `Ход ${sqName(line[0].from)} → ${sqName(line[0].to)}`;
     setStatus('Подсказка: ' + txt, 'warn');
     await modal(`<h2>Куда играть</h2><p>${txt}.</p><p class="muted">Нужные клетки горят золотым.</p>`, [['Понятно', true, 'hot']]);
   } else return showSolution();
@@ -1296,14 +1396,20 @@ async function showSolution() {
   const P = G.puzzle, line = puzzleLine();
   P.shown = true; P.hint = 3;
   await newGame({ mode: 'puzzle', human: P.turn, state: unpack(P), puzzle: P, quiet: true });
+  const g = G;
+  G.busy = true;
   setStatus('Решение');
   toast('Смотри решение');
   for (const a of line) {
-    if (!G || G.mode !== 'puzzle') return;
     await sleep(500);
+    if (G !== g || G.mode !== 'puzzle') return;
+    G.busy = false;
     const fresh = legalActions(G.st).find(x => sameAction(x, a)) || a;
     await doAction(fresh);
+    if (G !== g) return;
+    G.busy = true;
   }
+  if (G === g) G.busy = false;
 }
 async function solutionShown(P) {
   const b = await modal(`<h2>Решение</h2><p class="pre">${lineText(puzzleLine())}</p><p class="muted">С показанным решением головоломка не засчитывается — попробуй сыграть её сам.</p>`,
@@ -1351,7 +1457,7 @@ async function shopMenu() {
   const note = !d.enabled ? '<p class="shop-note">Магазин откроется после запуска игрового бота в Telegram.</p>'
     : !d.canBuy ? `<p class="shop-note">Покупки — через Telegram: открой игру из бота.</p>` : '';
   const tier = d.owned.patron || 0, next = PATRON[tier], spent = d.owned.spent || 0;
-  const patron = `<div class="patron-box">${tier ? `Ты — <b>${PATRON[tier - 1].badge} ${PATRON[tier - 1].title}</b>. Значок видят соперники в онлайне.` : 'Любая покупка делает тебя <b>★ Меценатом</b> — значок видят соперники.'}${next ? `<br><small>До «${next.title}» ${next.badge}: ещё ${Math.max(0, next.stars - spent)} ⭐</small>` : ''}</div>`;
+  const patron = `<div class="patron-box">${tier ? `Ты — <b>${PATRON[tier - 1].badge} ${PATRON[tier - 1].title}</b>. Значок видят соперники в онлайне.` : 'Любая покупка делает тебя <b>★ Меценатом</b> — значок видят соперники.'}${next ? `<br><small>До «${next.title}» ${next.badge}: ещё ${Math.max(0, next.stars - spent)} ★</small>` : ''}</div>`;
   const pick = await modal(`<h2>Магазин</h2><p class="muted">Только внешний вид — карты, мана и сила за деньги не продаются. Покупки остаются навсегда. Скин и титул видит соперник.</p>${note}${patron}`, [['Пропуск сезона', 'season'], ['Закрыть', null, 'ghost']], { dismiss: true, cls: 'wide', onOpen: (box, done) => {
     const list = el('div', 'shop');
     const sec = t => list.append(el('div', 'shop-sec', t));
@@ -1359,7 +1465,7 @@ async function shopMenu() {
       const pics = [...(P.grant.skins || []).map(PREVIEW.skins), ...(P.grant.boards || []).map(PREVIEW.boards)].join('') || (P.pass ? PREVIEW.skins('polar') : P.repeat ? '<span class="shop-heart">❤</span>' : '');
       const row = el('div', 'shop-item' + (P.owned ? ' owned' : '') + (P.id === 'supporter' || P.pass ? ' best' : ''),
         `<div class="shop-pics">${pics}</div><div class="shop-info"><b>${esc(P.title)}</b><small>${esc(P.desc)}</small>${(P.grant.titles || []).length ? `<small class="shop-title">Титул: ${P.grant.titles.map(esc).join(', ')}</small>` : ''}</div>`);
-      const b = el('button', 'btn small ' + (P.owned ? '' : 'hot'), P.owned ? '✔ есть' : `⭐ ${P.stars}`);
+      const b = el('button', 'btn small ' + (P.owned ? '' : 'hot'), P.owned ? '✔ есть' : `★ ${P.stars}`);
       b.disabled = P.owned || !d.canBuy;
       b.onclick = () => done(P);
       row.append(b); list.append(row);
@@ -1418,7 +1524,8 @@ async function pump() {
   while (inbox.length) { const m = inbox.shift(); try { await handleNet(m); } catch (e) { console.error(e); } }
   pumping = false;
 }
-let waitSheet = null;
+let waitSheet = null, pendingChallenge = null;
+function sendChallenge() { net.send({ t: 'challenge', code: pendingChallenge, deck: currentDeck().cards }); }
 function closeWait() { if (waitSheet) { waitSheet.close(); waitSheet = null; } }
 
 async function ensureNet() {
@@ -1427,13 +1534,21 @@ async function ensureNet() {
     net = new Net();
     net.on('*', enqueue);
     net.on('disconnect', () => { if (G && G.mode === 'online' && !G.over) setStatus('Связь потеряна, переподключаемся…', 'warn'); });
-    net.on('reconnect', m => { if (m.active && G && G.mode === 'online' && !G.over) net.send({ t: 'resume' }); });
+    net.on('reconnect', m => {
+      if (m.active && (pendingChallenge || (G && G.mode === 'online' && !G.over))) net.send({ t: 'resume' });
+      else if (pendingChallenge) sendChallenge();
+      else if (G && G.mode === 'online' && !G.over && !m.active) {
+        try { localStorage.removeItem('cc_online'); } catch { /* */ }
+        toast('Партия завершилась, пока не было связи', 'warn');
+        G = null; show('menu');
+      } else if (G?.over && G.rematchStatus) updateRematch(G, 'unavailable');
+    });
   }
   const w = await net.connect();
   net.lastWelcome = w;
   if (w.pid) try { localStorage.setItem('cc_pid', w.pid); if (localStorage.getItem('cc_ref') === w.pid) localStorage.removeItem('cc_ref'); } catch { /* */ }
   if (w.owned) { setPaid(w.owned); applySettings(); }
-  if (w.meta && typeof w.meta.xp === 'number' && w.meta.xp > meta.xp) { Object.assign(meta, w.meta); saveMeta(); renderMenu(); toast('Прогресс загружен с сервера'); }
+  if (mergeRemoteMeta(w.meta)) { renderMenu(); toast('Прогресс загружен с сервера'); }
   else net.send({ t: 'saveMeta', meta });
   if (w.decks && w.decks.length && !customDecks.length) saveDecks(w.decks);
   return net;
@@ -1461,6 +1576,7 @@ async function onlineMenu() {
 }
 
 async function createRoom() {
+  try { await ensureNet(); } catch (e) { return modal(`<h2>Онлайн недоступен</h2><p>${esc(e.message)}. Можно сыграть с ботом.</p>`, [['Понятно', null]]); }
   let chaos = settings.chaos, clock = settings.onlineClock;
   for (;;) {
     const r = await modal('<h2>Позвать друга</h2><p>Настрой партию и отправь ссылку.</p>', [['Создать комнату', 'go', 'hot'],
@@ -1499,17 +1615,28 @@ async function handleNet(m) {
     }
     case 'quickTimeout': {
       closeWait();
-      const r = await modal('<h2>Пока никого</h2><p>Сейчас нет свободных соперников. Сыграть с ботом?</p>', [['Бой с Бойцом', 'bot', 'hot'], ['Подождать ещё', 'again'], ['В меню', null, 'ghost']]);
-      if (r === 'bot') return newGame({ mode: 'bot', level: 'fighter', human: Math.random() < 0.5 ? 'w' : 'b', botDeck: PRESETS.core.deck });
-      if (r === 'again') quickGame();
+      modal('<h2>Пока никого</h2><p>Сейчас нет свободных соперников. Сыграть с ботом?</p>', [['Бой с Бойцом', 'bot', 'hot'], ['Подождать ещё', 'again'], ['В меню', null, 'ghost']]).then(r => {
+        if (G && G.mode === 'online' && !G.over) return;
+        if (r === 'bot') return newGame({ mode: 'bot', level: 'fighter', human: Math.random() < 0.5 ? 'w' : 'b', botDeck: PRESETS.core.deck });
+        if (r === 'again') quickGame();
+      });
       return;
     }
-    case 'error': closeWait(); toast(m.msg, 'warn'); if (G && G.mode === 'online') G.busy = false; return;
+    case 'challengeWait':
+      if (m.code !== pendingChallenge) return;
+      closeWait();
+      waitSheet = sheet(`<h2>Вызов на партию</h2><p>${m.host ? 'Ждём соперника' : 'Ждём автора вызова'}…</p><p class="muted">Обычная партия с картами · 7+5</p>`,
+        [['Отмена', () => { pendingChallenge = null; net.send({ t: 'cancelRoom' }); closeWait(); }, 'ghost']]);
+      return;
+    case 'error': pendingChallenge = null; closeWait(); toast(m.msg, 'warn'); if (G && G.mode === 'online') G.busy = false; return;
     case 'noGame': try { localStorage.removeItem('cc_online'); } catch { /* */ } return;
     case 'start': return onStart(m);
     case 'mullWait': setStatus('Ждём, пока соперник выберет руку…', 'think'); return;
     case 'state': return onState(m);
     case 'over': return onOver(m);
+    case 'rematchStatus':
+      if (G?.over && G.gid === m.gid && G.rematchStatus) updateRematch(G, m.status);
+      return;
     case 'oppStatus':
       if (!G || G.mode !== 'online') return;
       G.oppOffline = !m.online; renderHUD();
@@ -1518,8 +1645,12 @@ async function handleNet(m) {
     case 'emote': if (G && G.mode === 'online') emoteBubble('top', m.id); return;
     case 'drawOffer': {
       if (!G || G.over) return;
-      const yes = await modal('<h2>Ничья?</h2><p>Соперник предлагает ничью.</p>', [['Согласен', true, 'hot'], ['Играем дальше', false, 'ghost']]);
-      net.send({ t: 'drawAnswer', yes }); return;
+      const g = G;
+      document.querySelectorAll('.draw-modal').forEach(x => x.remove());
+      modal('<h2>Ничья?</h2><p>Соперник предлагает ничью.</p>', [['Согласен', true, 'hot'], ['Играем дальше', false, 'ghost']], { cls: 'draw-modal' }).then(yes => {
+        if (G === g && !G.over && net?.open) net.send({ t: 'drawAnswer', yes: !!yes });
+      });
+      return;
     }
     case 'drawDeclined': toast('Соперник отказался от ничьей'); return;
     case 'resync': return;
@@ -1537,10 +1668,11 @@ async function handleNet(m) {
 }
 
 async function onStart(m) {
+  pendingChallenge = null;
   closeWait();
   if (m.side === 'watch') { // зритель: только смотрит, руки обоих скрыты
     closeModals();
-    G = { mode: 'watch', gid: m.gid, human: 'w', busy: false, sel: null, log: (m.log || []).map(x => ({ side: x.side, txt: describe(x.a, m.state) })), acts: null,
+    G = { mode: 'watch', gid: m.gid, human: 'w', busy: false, sel: null, log: (m.log || []).map(x => ({ side: x.side, txt: describe(x.a, null) })), acts: null,
       over: false, st: m.state, turnEv: [], opts: {}, players: m.players, seq: m.seq };
     show('game'); window.dispatchEvent(new Event('resize'));
     setBack(() => leaveGame()); setReplayBar(false);
@@ -1551,6 +1683,7 @@ async function onStart(m) {
   }
   const fresh = !G || G.mode !== 'online' || G.gid !== m.gid;
   if (fresh) {
+    G?.closeResult?.('next');
     closeModals();
     G = { mode: 'online', gid: m.gid, human: m.side, busy: true, sel: null, log: [], acts: null, over: false, st: m.state, turnEv: [], opts: {},
       me: m.me, oppInfo: m.opp, seq: m.seq, rec: null, oppOffline: !m.oppOnline };
@@ -1564,13 +1697,16 @@ async function onStart(m) {
     resetView(m.state); playMusic('game');
     sfx('win'); toast(`Соперник: ${m.opp.badge ? m.opp.badge + ' ' : ''}${m.opp.name}${m.opp.title ? ' · «' + m.opp.title + '»' : ''}${os && os !== 'classic' && SKINS[os] ? ` · скин «${SKINS[os]}»` : ''}`);
   }
-  G.st = m.state; G.seq = m.seq; G.acts = null; setClock(m.clock);
-  G.log = (m.log || []).map(x => ({ side: x.side, txt: describe(x.a, G.st) }));
+  G.st = m.state; G.seq = m.seq; G.acts = m.acts ?? null; setClock(m.clock);
+  G.log = (m.log || []).map(x => ({ side: x.side, txt: describe(x.a, null) }));
   view.setState(G.st); renderHUD(); renderChaos();
   if (m.phase === 'mull' && !m.mullDone) {
+    const g = G;
     setStatus('Выбери стартовую руку');
-    const marked = await mulliganScreen(G.st, G.human, m.mullLeft);
-    if (G && G.mode === 'online' && !G.st.started) { net.send({ t: 'mull', uids: marked }); setStatus('Ждём, пока соперник выберет руку…', 'think'); }
+    document.querySelectorAll('.mull-modal').forEach(x => x.remove());
+    mulliganScreen(G.st, G.human, m.mullLeft).then(marked => {
+      if (G === g && G.mode === 'online' && !G.st.started && !G.over) { net.send({ t: 'mull', uids: marked }); setStatus('Ждём, пока соперник выберет руку…', 'think'); }
+    });
     return;
   }
   if (m.phase === 'mull') { setStatus('Ждём, пока соперник выберет руку…', 'think'); return; }
@@ -1582,7 +1718,9 @@ function setClock(c) { if (G && c) G.clock = { w: c.w, b: c.b, run: c.run, at: p
 async function onState(m) {
   if (G && G.replay) await G.replay;
   if (!G || (G.mode !== 'online' && G.mode !== 'watch') || G.gid !== m.gid) return;
+  const g = G;
   if (!G.st.started) document.querySelectorAll('.mull-modal').forEach(x => x.remove());
+  document.querySelectorAll('.draw-modal').forEach(x => x.remove());
   const prev = G.st;
   if (m.act) G.log.push({ side: m.actor, n: prev.tn[m.actor], txt: describe(m.act, prev) });
   if (m.actor && m.state) recordTurn(m.actor, prev, m.events || [], m.state);
@@ -1590,8 +1728,8 @@ async function onState(m) {
   view.setState(prev);
   G.st = prev;
   await playEvents(m.events || [], m.actor);
-  if (!G || (G.mode !== 'online' && G.mode !== 'watch')) return;
-  G.st = m.state; G.seq = m.seq; G.acts = null; setClock(m.clock);
+  if (G !== g || (G.mode !== 'online' && G.mode !== 'watch') || G.gid !== m.gid) return;
+  G.st = m.state; G.seq = m.seq; G.acts = m.acts ?? null; setClock(m.clock);
   if (G.mode === 'watch') { view.setState(G.st); renderChaos(); G.busy = false; renderHUD(); setStatus(`Ход ${G.st.turn === 'w' ? 'белых' : 'чёрных'}`); return; }
   view.setState(G.st); renderChaos();
   afterOnlineState();
@@ -1616,8 +1754,9 @@ function sendOnline(a) {
 async function onOver(m) {
   if (G && G.replay) await G.replay;
   if (!G || (G.mode !== 'online' && G.mode !== 'watch') || G.gid !== m.gid) return;
+  document.querySelectorAll('.mull-modal, .draw-modal').forEach(x => x.remove());
   setClock(m.clock); G.clock.run = null;
-  await endGame(m.result, { stats: m.stats, rating: m.rating });
+  await endGame(m.result, { stats: m.stats, rating: m.rating, rematch: m.rematch });
 }
 
 function emoteBubble(pos, id) {
@@ -1639,7 +1778,7 @@ async function emotePicker() {
 // ---------- профиль и история ----------
 async function profileMenu() {
   let online = null;
-  try { const b = await serverBase(); if (b) online = await api('/api/history', { token: deviceToken() }); } catch { /* офлайн */ }
+  try { const b = await serverBase(); if (b) online = await api('/api/history', { token: deviceToken(), initData: initData() }); } catch { /* офлайн */ }
   try { const pr = await api('/api/profile', { token: deviceToken(), initData: initData() }); if (pr.owned) { setPaid(pr.owned); applySettings(); } if (pr.pid) localStorage.setItem('cc_pid', pr.pid); } catch { /* офлайн */ }
   const pz = progress.puzzle, fav = favoriteCard();
   const W = progress.wins, L = progress.losses;
@@ -1659,7 +1798,6 @@ async function profileMenu() {
     box.querySelector('.ava-big').onclick = () => done('ava');
     box.querySelector('input').onchange = e => { profile.name = e.target.value.trim().slice(0, 24); saveProfile(); };
   } });
-  const inp = document.querySelector('#prof-name'); if (inp) { profile.name = inp.value.trim().slice(0, 24); saveProfile(); }
   if (r === 'ava') {
     const a = await modal('<h2>Аватар</h2>', [], { dismiss: true, onOpen: (box, done) => {
       const g = el('div', 'ava-grid');
@@ -1708,15 +1846,16 @@ async function openReplay(h) {
     catch (e) { return modal(`<h2>Повтор недоступен</h2><p>${esc(e.message)}</p>`, [['Ок', null]]); }
   }
   if (!data) return modal('<h2>Повтор недоступен</h2>', [['Ок', null]]);
-  let st = createGame({ seed: data.seed, decks: data.decks, chaos: data.chaos, fog: data.fog, boss: data.boss || null, bossSide: opp(data.human || 'w'),
+  let st = createGame({ seed: data.seed, decks: data.decks, replay: true, chaos: data.chaos, fog: data.fog, boss: data.boss || null, bossSide: opp(data.human || 'w'),
     mana: data.botMana ? { [opp(data.human || 'w')]: (data.human === 'b' ? 0 : 1) + data.botMana } : undefined });
   for (const s of 'wb') if (data.mulls?.[s]?.length) st = mulligan(st, s, data.mulls[s]);
   st = start(st).state;
   const states = [st], evs = [null], log = [];
   try {
-    for (const a of data.actions) { const r = apply(st, a); log.push({ side: st.turn, n: st.tn[st.turn], txt: describe(a, st) }); st = settle(r.state); states.push(st); evs.push(r.events); }
+    for (const a of data.actions) { const r = apply(st, a); log.push({ side: st.turn, n: st.tn[st.turn], txt: describe(a, st) }); st = r.state; states.push(st); evs.push(r.events); }
   } catch (e) { console.error(e); }
   closeModals();
+  if (states.length > 1 && h.result) states[states.length - 1] = { ...st, result: h.result };
   G = { mode: 'replay', human: human || 'w', busy: false, over: true, st: states[0], states, evs, i: 0, log, names, sel: null, opts: {} };
   show('game'); window.dispatchEvent(new Event('resize'));
   setBack(() => leaveGame());
@@ -1724,7 +1863,10 @@ async function openReplay(h) {
   resetView(G.st); renderHUD(); renderChaos(); setReplayBar(true); replayGo(0);
   playMusic('menu');
 }
-function setReplayBar(on) { $('#replaybar').classList.toggle('on', on); $('#hand').style.display = on ? 'none' : ''; }
+function setReplayBar(on) {
+  $('#replaybar').classList.toggle('on', on);
+  $('#hand-tray').style.display = on ? 'none' : '';
+}
 async function replayGo(i, animate = false) {
   if (!G || G.mode !== 'replay') return;
   i = Math.max(0, Math.min(G.states.length - 1, i));
@@ -1765,10 +1907,14 @@ function rewardsHTML(list) {
   }
   return `<div class="rewards">${rows.join('')}</div>`;
 }
-function syncMeta() { if (net && net.me) net.send({ t: 'saveMeta', meta }); renderMenu(); }
+function syncMeta() {
+  if (net && net.me) net.send({ t: 'saveMeta', meta });
+  else api('/api/meta', { token: deviceToken(), initData: initData(), meta }).catch(() => {});
+  renderMenu();
+}
 function track(name, data) {
   if (net && net.me) return net.send({ t: 'event', name, data });
-  api('/api/event', { token: deviceToken(), name, data }).catch(() => {});
+  api('/api/event', { token: deviceToken(), initData: initData(), name, data }).catch(() => {});
 }
 function xpBar() {
   const L = levelOf(meta.xp), a = xpFor(L), b = xpFor(L + 1);
@@ -1782,8 +1928,9 @@ async function towerMenu() {
     FLOORS.forEach((F, i) => {
       const open = i <= meta.tower, cleared = i < meta.tower;
       const rw = [...(F.reward.cards || []).map(id => CARDS[id].name), F.reward.skin && 'скин ' + SKINS[F.reward.skin], F.reward.board && 'доска ' + BOARDS[F.reward.board]].filter(Boolean).join(', ');
+      const lockIco = '<svg class="px-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M5 3h6v4h2v7H3V7h2V3zm2 2v2h2V5H7zm0 4v3h2V9H7z"/></svg>';
       const row = el('button', `floor${cleared ? ' done' : ''}${open ? '' : ' locked'}${F.boss ? ' boss' : ''}`,
-        `<span class="fn">${i + 1}</span><span class="ft"><b>${F.name}${F.boss ? ' · босс' : ''}</b><small>${LEVEL_RU[floorGame(i, settings.towerDiff || 'normal').level]}${F.rule ? ' · ' + F.rule : ''}${F.boss ? ' · ' + BOSSES[F.boss].text : ''}</small><small class="rwd">Награда: ${rw || 'опыт'}</small></span><span class="fs">${cleared ? '✔' : open ? '▶' : '🔒'}</span>`);
+        `<span class="fn">${i + 1}</span><span class="ft"><b>${F.name}${F.boss ? ' · босс' : ''}</b><small>${LEVEL_RU[floorGame(i, settings.towerDiff || 'normal').level]}${F.rule ? ' · ' + F.rule : ''}${F.boss ? ' · ' + BOSSES[F.boss].text : ''}</small><small class="rwd">Награда: ${rw || 'опыт'}</small></span><span class="fs">${cleared ? '✔' : open ? '▶' : lockIco}</span>`);
       row.onclick = () => { if (open) done(i); else { sfx('error'); toast('Сначала пройди предыдущий этаж'); } };
       list.append(row);
     });
@@ -1808,7 +1955,7 @@ async function draftMenu() {
   closeModals();
   const D = meta.draft;
   if (!D) {
-    const go = await modal(`<h2>Драфт</h2><p>Собери колоду на ходу: 20 раз выбери 1 карту из 3 — доступны все 22 карты. Потом играй с ботами, пока не проиграешь 3 раза. Максимум — 7 побед.</p><p class="muted">Лучший забег: ${meta.draftBest} побед</p>`,
+    const go = await modal(`<h2>Драфт</h2><p>Собери колоду на ходу: 20 раз выбери 1 карту из 3 — доступны все ${CARD_IDS.length} карты. Потом играй с ботами, пока не проиграешь 3 раза. Максимум — 7 побед.</p><p class="muted">Лучший забег: ${meta.draftBest} побед</p>`,
       [['Начать забег', true, 'hot'], ['Назад', false, 'ghost']], { dismiss: true });
     if (!go) return;
     meta.draft = { seed: (Math.random() * 1e9) | 0, picks: [], wins: 0, losses: 0 }; saveMeta(); track('draft_start');
@@ -1845,7 +1992,6 @@ async function draftMenu() {
 }
 function finishDraft() {
   const D = meta.draft, out = onDraftRun(D.wins);
-  const xp = D.wins * 30; meta.xp += xp; out.unshift({ t: 'xp', n: xp, why: 'драфт' });
   meta.draft = null; saveMeta(); syncMeta(); return out;
 }
 function draftAfterGame(won) {
@@ -1867,37 +2013,66 @@ async function questsMenu() {
   [['Пропуск сезона', 'season'], ['Закрыть', null]], { dismiss: true, cls: 'wide' }).then(r => { if (r === 'season') seasonMenu(); });
 }
 
-// ---------- Коллекция ----------
-async function collectionMenu() {
-  const r = await modal(`<h2>Коллекция</h2><p class="muted">Карты открываются уровнями и этажами Башни. Скины и доски — за игру; несколько — в Магазине. Карты и сила за деньги не продаются.</p>`, [['Описание всех карт', 'gallery'], ['Магазин', 'shop'], ['Закрыть', null, 'ghost']], { dismiss: true, cls: 'wide', onOpen: (box, done) => {
-    const wrap = el('div', 'coll');
-    wrap.append(el('h3', '', `Карты · ${meta.unlocked.length}/${CARD_IDS.length}`));
-    const grid = el('div', 'deck-grid');
-    for (const id of CARD_IDS) {
+// ---------- Коллекция (полноэкранная вкладка) ----------
+let collTab = 'cards', collSet = 'all';
+function collectionMenu() {
+  show('collection');
+  setBack(() => show('menu'));
+  renderCollection();
+}
+function renderCollection() {
+  $('#coll-tabs').querySelectorAll('.seg').forEach(b => {
+    const on = b.dataset.ctab === collTab;
+    b.className = 'seg ' + (on ? 'active' : 'slab-btn');
+  });
+  const setsBar = $('#coll-sets');
+  setsBar.style.display = collTab === 'cards' ? 'flex' : 'none';
+  setsBar.querySelectorAll('.set-chip').forEach(b => b.classList.toggle('active', b.dataset.cset === collSet));
+  const body = $('#coll-body');
+  body.innerHTML = '';
+  if (collTab === 'cards') {
+    const list = collSet === 'all' ? CARD_IDS : CARD_IDS.filter(id => CARDS[id].set === collSet);
+    const openCount = list.filter(isUnlocked).length;
+    $('#coll-cnt').textContent = `${openCount} / ${list.length}`;
+    const grid = el('div', 'c-grid');
+    for (const id of list) {
       const open = isUnlocked(id), floor = FLOORS.findIndex(F => (F.reward.cards || []).includes(id));
-      const c = el('div', 'deck-cell' + (open ? ' has' : ' lock'), cardHTML(id) + (open ? '' : `<span class="why">ур. ${CARD_LEVEL[id]}${floor >= 0 ? ` или этаж ${floor + 1}` : ''}</span>`));
-      c.onclick = () => modal(cardInfoHTML(id) + (open ? '' : `<p class="muted">Откроется на ${CARD_LEVEL[id]}-м уровне${floor >= 0 ? ` или за ${floor + 1}-й этаж Башни` : ''}.</p>`), [['Ок', null]], { dismiss: true });
-      grid.append(c);
+      const req = open ? 'Открыто' : `ур. ${CARD_LEVEL[id]}${floor >= 0 ? ` · эт. ${floor + 1}` : ''}`;
+      const cell = el('div', 'c-cell ' + (open ? 'open' : 'lock'), cardHTML(id) + `<div class="c-meta">${req}</div>`);
+      cell.onclick = () => {
+        sfx('select');
+        modal(cardInfoHTML(id) + (open ? '' : `<p class="muted">Откроется на ${CARD_LEVEL[id]}-м уровне${floor >= 0 ? ` или за ${floor + 1}-й этаж Башни` : ''}.</p>`), [['Ок', null]], { dismiss: true });
+      };
+      grid.append(cell);
     }
-    wrap.append(grid);
-    const pickRow = (title, cat, have, key, imgFn) => {
-      wrap.append(el('h3', '', title));
-      const row = el('div', 'cosm');
-      for (const [id, name] of Object.entries(cat)) {
-        const own = have.includes(id), cur = settings[key] === id;
-        const b = el('button', 'cosm-item' + (cur ? ' cur' : '') + (own ? '' : ' lock'), `${imgFn(id)}<small>${name}${own ? '' : ' 🔒'}</small>`);
-        b.onclick = () => { if (!own) return toast(unlockHint(key, id)); settings[key] = id; saveSettings(); applySettings(); done('again'); };
-        row.append(b);
-      }
-      wrap.append(row);
+    body.append(grid);
+    body.append(el('div', 'c-foot slab-inset', 'Карты открываются уровнями и этажами Башни Хаоса. За деньги — только косметика.'));
+    const acts = el('div', 'c-actions');
+    const bGal = el('button', 'btn small', 'Все карты и хаос'); bGal.onclick = () => { sfx('select'); gallery(); };
+    const bShop = el('button', 'btn small hot', 'Магазин'); bShop.onclick = () => { sfx('select'); shopMenu(); };
+    acts.append(bGal, bShop);
+    body.append(acts);
+    return;
+  }
+  const isSkins = collTab === 'skins';
+  const cat = isSkins ? SKINS : BOARDS, have = isSkins ? allSkins() : allBoards(), key = isSkins ? 'skin' : 'board';
+  $('#coll-cnt').textContent = `${have.filter(x => Object.hasOwn(cat, x)).length} / ${Object.keys(cat).length}`;
+  const grid = el('div', 'cosm');
+  for (const [id, name] of Object.entries(cat)) {
+    const own = have.includes(id), cur = settings[key] === id;
+    const img = isSkins
+      ? `<span class="cosm-pics"><img src="assets/${id === 'classic' ? 'pieces' : 'skins/' + id}/white_king.png" alt=""><img src="assets/${id === 'classic' ? 'pieces' : 'skins/' + id}/black_queen.png" alt=""></span>`
+      : boardPrev(id);
+    const b = el('button', 'cosm-item' + (cur ? ' cur' : '') + (own ? '' : ' lock'), `${img}<small>${esc(name)}</small>`);
+    b.onclick = () => {
+      if (!own) { sfx('error'); return toast(unlockHint(key, id)); }
+      sfx('select'); settings[key] = id; saveSettings(); applySettings(); renderCollection();
     };
-    pickRow('Фигуры', SKINS, allSkins(), 'skin', id => `<img src="assets/${id === 'classic' ? 'pieces' : 'skins/' + id}/white_king.png"><img src="assets/${id === 'classic' ? 'pieces' : 'skins/' + id}/black_queen.png">`);
-    pickRow('Доски', BOARDS, allBoards(), 'board', id => boardPrev(id));
-    box.insertBefore(wrap, box.querySelector('.btns'));
-  } });
-  if (r === 'again') return collectionMenu();
-  if (r === 'gallery') return gallery();
-  if (r === 'shop') return shopMenu();
+    grid.append(b);
+  }
+  body.append(grid);
+  const foot = el('div', 'c-foot slab-inset', isSkins ? 'Выбранный скин фигур видят соперники в онлайне.' : 'Новые доски открываются за Башню, достижения, приглашения и сезон.');
+  body.append(foot);
 }
 function unlockHint(key, id) {
   if (SHOP_ITEMS.has(id)) return 'Есть в Магазине';
@@ -1908,16 +2083,26 @@ function unlockHint(key, id) {
   return a ? `Достижение «${a.name}»: ${a.text}` : 'Скоро';
 }
 
-// ---------- Рейтинг ----------
+// ---------- Рейтинг (полноэкранная вкладка) ----------
 async function ratingMenu() {
+  show('rating');
+  setBack(() => show('menu'));
+  const body = $('#rating-body');
+  body.innerHTML = '<div class="c-foot slab-inset">Загрузка таблицы лидеров…</div>';
   let d;
-  try { d = await api('/api/leaderboard', { token: deviceToken() }); } catch { return modal('<h2>Рейтинг</h2><p>Сервер недоступен.</p>', [['Ок', null]]); }
+  try { d = await api('/api/leaderboard', { token: deviceToken(), initData: initData() }); }
+  catch {
+    body.innerHTML = '<div class="c-foot slab-inset">Сервер недоступен. Попробуй позже или сыграй с ботом.</div>';
+    const retry = el('button', 'btn', 'Обновить'); retry.onclick = () => { sfx('select'); ratingMenu(); };
+    body.append(retry);
+    return;
+  }
+  if (!$('#rating').classList.contains('active')) return;
   const me = d.me, days = me ? Math.max(0, Math.ceil((me.ends - Date.now()) / 86400000)) : null;
   if (me) { const out = onLeague(me.league); if (out.length) syncMeta(); }
-  await modal(`<h2>Рейтинг</h2>${me ? `<div class="league-card"><img src="assets/pieces/white_${LEAGUE_PIECE[me.league]}.png"><div><b>${LEAGUE_RU[me.league]} · ${me.rating}</b><small>${me.games ? `место ${me.rank} · ${me.wins} побед из ${me.games}` : 'сыграй быструю онлайн-игру, чтобы попасть в таблицу'}</small><small>Сезон ${me.season}, до конца ${days} дн. · лучший ${me.peak}</small></div></div>` : '<p class="muted">Сыграй быструю онлайн-игру — она идёт в рейтинг.</p>'}
-    <p class="muted">Лиги: ${d.leagues.map((L, i) => `${LEAGUE_RU[i]} ${L.min ? L.min + '+' : ''}`).join(' · ')}. Рейтинговые — только «Быстрая игра». В конце сезона рейтинг наполовину сжимается к 1000, награды — косметика.</p>
-    <div class="lb">${d.top.length ? d.top.map((p, i) => `<div class="lb-row"><span>${i + 1}</span><img src="${avatarURL(p.avatar)}"><b>${esc(p.name)}</b><small>${LEAGUE_RU[p.league]}</small><i>${p.rating}</i></div>`).join('') : '<p class="muted">В этом сезоне ещё никто не играл.</p>'}</div>`,
-  [['Быстрая игра', 'quick', 'hot'], ['Закрыть', null, 'ghost']], { dismiss: true, cls: 'wide' }).then(async r => { if (r === 'quick') { await ensureNet(); quickGame(); } });
+  body.innerHTML = `${me ? `<div class="league-card"><img src="assets/pieces/white_${LEAGUE_PIECE[me.league]}.png" alt=""><div><b>${LEAGUE_RU[me.league]} · ${me.rating}</b><small>${me.games ? `Место ${me.rank} · ${me.wins} побед из ${me.games}` : 'Сыграй быструю онлайн-игру, чтобы попасть в таблицу'}</small><small>Сезон ${me.season}, до конца ${days} дн. · лучший ${me.peak}</small></div></div>` : '<div class="c-foot slab-inset">Сыграй быструю онлайн-игру — она идёт в рейтинг.</div>'}
+    <div class="c-foot slab-inset">Лиги: ${d.leagues.map((L, i) => `${LEAGUE_RU[i]} ${L.min ? L.min + '+' : ''}`).join(' · ')}. Рейтинговые — только «Быстрая игра».</div>
+    <div class="lb">${d.top.length ? d.top.map((p, i) => `<div class="lb-row"><span>${i + 1}</span><img src="${avatarURL(p.avatar)}" alt=""><b>${esc(p.name)}</b><small>${LEAGUE_RU[p.league]}</small><i>${p.rating}</i></div>`).join('') : '<div class="c-foot slab-inset">В этом сезоне ещё никто не играл.</div>'}</div>`;
 }
 
 // ---------- часы ----------
@@ -1935,6 +2120,29 @@ setInterval(() => {
 }, 200);
 
 // ---------- запуск ----------
+async function loadSavedProgress() {
+  const p = await api('/api/profile', { token: deviceToken(), initData: initData() });
+  if (!p.pid) return;
+  try { localStorage.setItem('cc_pid', p.pid); } catch { /* приватный режим */ }
+  if (p.owned) { setPaid(p.owned); applySettings(); }
+  mergeRemoteMeta(p.meta);
+  if (p.puzzles) {
+    const puzzle = progress.puzzle;
+    puzzle.done = [...new Set([...(puzzle.done || []), ...p.puzzles.done])];
+    puzzle.solved = [...new Set([...puzzle.solved, ...p.puzzles.solved])].sort((a, b) => a - b);
+    let last = -Infinity, streak = 0;
+    for (const day of puzzle.solved) {
+      streak = day === last + 1 ? streak + 1 : 1;
+      last = day;
+      puzzle.best = Math.max(puzzle.best, streak);
+    }
+    if (last > puzzle.last) { puzzle.last = last; puzzle.streak = streak; }
+    else if (last === puzzle.last) puzzle.streak = Math.max(puzzle.streak, streak);
+    saveProgress();
+  }
+  renderMenu();
+}
+
 async function boot() {
   initTelegram(); applySettings();
   try { A = await loadAssets(); } catch (e) { $('#loading').textContent = 'Не удалось загрузить графику: ' + e.message; return; }
@@ -1943,15 +2151,20 @@ async function boot() {
   const fit = () => {
     const app = $('#app'), w = Math.min(app.clientWidth, 520);
     // высота руки считается по ширине экрана, а не по текущему числу карт — доска не прыгает
-    const slotW = Math.min(84, (w - 12 - 24) / 5), handH = $('#replaybar').classList.contains('on') ? 52 : Math.round(slotW * 50 / 36) + 14;
-    const free = window.innerHeight - $('#hud-top').offsetHeight - $('#hud-bot').offsetHeight - 22 - 22 - handH - 30;
-    const size = Math.max(240, Math.min(w - 4, free));
+    const slotW = Math.min(82, (w - 32 - 24) / 5);
+    const trayH = $('#replaybar').classList.contains('on') ? 54 : Math.round(slotW * 50 / 36) + 40;
+    const topPad = parseFloat(getComputedStyle(app).paddingTop) || 0;
+    const chaosH = $('#chaosbar').classList.contains('on') ? 28 : 0;
+    const free = window.innerHeight - topPad - ($('#hud-top').offsetHeight || 50) - ($('#hud-bot').offsetHeight || 50) - 32 - chaosH - trayH - 40;
+    const size = Math.max(240, Math.min(w - 16, free));
     $('#board').style.width = $('#board').style.height = size + 'px';
     view.resize();
   };
   window.addEventListener('resize', fit); fit();
-  const click = (sel, fn) => { $(sel).onclick = () => { unlockAudio(); playMusic(G && G.mode !== 'replay' ? 'game' : 'menu'); sfx('select'); fn(); }; };
+  const click = (sel, fn) => { const node = $(sel); if (node) node.onclick = () => { unlockAudio(); playMusic(G && G.mode !== 'replay' ? 'game' : 'menu'); sfx('select'); fn(); }; };
   $('#board').addEventListener('pointerdown', e => onSquare(view.sqAt(e.clientX, e.clientY)));
+  click('#btn-menu', () => show('menu'));
+  click('#menu-deck', decksScreen);
   click('#btn-bot', botSetup);
   click('#btn-online', onlineMenu);
   click('#btn-tower', towerMenu);
@@ -1959,14 +2172,22 @@ async function boot() {
   click('#btn-quests', questsMenu);
   click('#btn-coll', collectionMenu);
   click('#btn-rating', ratingMenu);
-  click('#menu-lvl', questsMenu);
+  click('#rating-quick', async () => {
+    try { await ensureNet(); quickGame(); }
+    catch (e) { modal(`<h2>Онлайн недоступен</h2><p>${esc(e.message)}. Можно сыграть с ботом.</p>`, [['Понятно', null]]); }
+  });
+  $('#coll-tabs').querySelectorAll('.seg').forEach(b => {
+    b.onclick = () => { sfx('select'); collTab = b.dataset.ctab; renderCollection(); };
+  });
+  $('#coll-sets').querySelectorAll('.set-chip').forEach(b => {
+    b.onclick = () => { sfx('select'); collSet = b.dataset.cset; renderCollection(); };
+  });
   click('#btn-puzzle', puzzleMenu);
   click('#btn-local', () => newGame({ mode: 'local', chaos: settings.chaos }));
   click('#btn-tutorial', tutorialMenu);
   click('#btn-shop', shopMenu);
   click('#btn-decks', decksScreen);
   click('#btn-profile', profileMenu);
-  click('#menu-ava', profileMenu);
   click('#btn-settings', settingsMenu);
   click('#btn-invite', inviteMenu);
   click('#decks-back', () => { if (deckEdit) { deckEdit = null; renderDecks(); } else show('menu'); });
@@ -1992,7 +2213,8 @@ async function boot() {
   let lastW = 0, lastH = 0;
   new ResizeObserver(() => { const a = $('#app'); if (a.clientWidth !== lastW || window.innerHeight !== lastH) { lastW = a.clientWidth; lastH = window.innerHeight; fit(); } }).observe($('#app'));
   serverBase().then(b => b && api('/api/config')).then(c => { if (c) { cfg = c; loadAds(); } }).catch(() => {});
-  api('/api/ping', { token: deviceToken(), name: profile.name || userName() || 'Игрок', avatar: profile.avatar }).catch(() => {});
+  api('/api/ping', { token: deviceToken(), initData: initData(), name: profile.name || userName() || 'Игрок', avatar: profile.avatar })
+    .catch(() => {}).then(loadSavedProgress).catch(() => {});
   track('open', { tg: inTelegram, level: levelOf(meta.xp) });
   // параметры запуска: Telegram start_param или адрес сайта (запасная ссылка)
   const L = { ...parseQuery(location.search), ...parseStart(startParam()) };
@@ -2003,10 +2225,11 @@ async function boot() {
   if (L.ref && inTelegram && !room) ensureNet().catch(() => {});
   if (L.pz !== undefined) { startPuzzle(L.pz === 'today' ? undefined : L.pz); }
   else if (watch) { try { const n = await ensureNet(); n.send({ t: 'watch', gid: Number(watch) }); } catch (e) { toast('Онлайн недоступен', 'warn'); } }
-  else if (room || active) {
+  else if (room || active || L.challenge) {
     try {
       const n = await ensureNet();
       if (n.lastWelcome?.active) n.send({ t: 'resume' });
+      else if (L.challenge) { pendingChallenge = L.challenge; sendChallenge(); }
       else if (room && /^[A-Z0-9]{5}$/.test(room)) { toast(`Входим в комнату ${room}…`); joinRoom(room); }
     } catch (e) { toast('Онлайн недоступен: ' + e.message, 'warn'); }
   }

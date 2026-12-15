@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#1a1922">
+<meta name="theme-color" content="#14161f">
 <title>Chaos Chess</title>
 <meta property="og:title" content="Chaos Chess — шахматы с заклинаниями">
 <meta property="og:description" content="Притяни ферзя крюком, обрушь метеор, заморозь фланг. Играй с ботом, другом или онлайн.">
 <link rel="icon" href="assets/ui/favicon.png">
 <link rel="apple-touch-icon" href="assets/ui/apple-touch-icon.png">
-<meta property="og:image" content="https://chess.138-124-126-138.sslip.io/assets/ui/og.jpg">
+<meta property="og:image" content="https://chess.dvdfile.site/assets/ui/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -18,54 +18,198 @@
 <div id="app">
   <div id="loading">Загрузка…</div>
 
+  <!-- ==================== ГЛАВНОЕ МЕНЮ ==================== -->
   <section id="menu" class="screen">
-    <button id="menu-ava" class="menu-ava" title="Профиль"></button>
-    <button id="menu-lvl" class="menu-lvl" title="Уровень и задания"></button>
-    <img class="logo" src="assets/ui/logo_full.jpg" alt="Chaos Chess">
-    <p class="tagline">Шахматы + заклинания</p>
-    <div class="menu-btns">
-      <div class="row">
-        <button id="btn-bot" class="btn hot big">Против бота</button>
-        <button id="btn-online" class="btn big online">Онлайн</button>
+    <header class="m-top">
+      <button id="btn-profile" class="lvl-slab slab" title="Профиль и история">
+        <span id="menu-ava" class="lvl-ava"></span>
+        <span class="lvl-info">
+          <span class="lvl-line"><span id="menu-name">Игрок</span><b id="menu-lvl">ур. 1</b></span>
+          <span class="xp-bar"><i id="menu-xp"></i></span>
+        </span>
+      </button>
+      <div class="top-btns">
+        <button id="btn-quests" class="sq-btn slab-btn" title="Задания и награды">
+          <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 2h12v12H2V2zm2 2v8h8V4H4zm1 3h2v2h4V5h2v6H7V9H5V7z"/></svg>
+        </button>
+        <button id="btn-shop" class="sq-btn slab-btn gold-ico" title="Магазин">
+          <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7 1h2v3h3v2h2v2h-3v3h1v3H9v-2H7v2H4v-3h1V8H2V6h2V4h3V1z"/></svg>
+        </button>
+        <button id="btn-settings" class="sq-btn slab-btn" title="Настройки">
+          <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 1h4v2h2v1h2v2h1v4h-1v2h-2v1h-2v2H6v-2H4v-1H2v-2H1V6h1V4h2V3h2V1zm0 5v4h4V6H6z"/></svg>
+        </button>
       </div>
-      <button id="btn-tower" class="btn big tower">Башня Хаоса<small>этаж 1 из 15</small></button>
-      <div class="grid3">
-        <button id="btn-puzzle" class="btn">Головоломка<small>мат за ход</small></button>
-        <button id="btn-draft" class="btn">Драфт<small>арена</small></button>
-        <button id="btn-quests" class="btn">Задания<small>и награды</small></button>
-        <button id="btn-decks" class="btn">Колоды<small>свои</small></button>
-        <button id="btn-coll" class="btn">Коллекция<small>карты, скины</small></button>
-        <button id="btn-rating" class="btn">Рейтинг<small>лиги</small></button>
+    </header>
+
+    <div class="m-body">
+      <div class="hero">
+        <div class="logo-frame"><img class="logo" src="assets/ui/logo_full.jpg" alt="Chaos Chess"></div>
+        <button id="menu-deck" class="deck-bar slab-inset" title="Выбрать колоду">
+          <img src="assets/icons/meteor.png" alt="">
+          <span>Колода: <b id="menu-deck-name">Основа</b></span>
+          <span class="arr">▾</span>
+        </button>
       </div>
-      <div class="row small-row">
-        <button id="btn-local" class="btn">Вдвоём</button>
-        <button id="btn-tutorial" class="btn">Обучение</button>
-        <button id="btn-shop" class="btn shop-btn">⭐ Магазин</button>
-        <button id="btn-profile" class="btn">Профиль</button>
-        <button id="btn-settings" class="btn icon" title="Настройки">⚙</button>
+
+      <div class="play-row">
+        <button id="btn-bot" class="play-btn slab-gold">
+          <span><span class="t">Против бота</span><span class="s" id="bot-sub">Боец</span></span>
+          <img src="assets/pieces/white_knight.png" alt="">
+        </button>
+        <button id="btn-online" class="play-btn slab-btn">
+          <span><span class="t">Онлайн</span><span class="s">Дуэль · рейтинг</span></span>
+          <img src="assets/pieces/black_rook.png" alt="">
+        </button>
       </div>
+
+      <button id="btn-tower" class="tower-slab slab-btn">
+        <img src="assets/pieces/black_king.png" alt="">
+        <span class="tower-mid">
+          <span class="tower-top"><b>Башня Хаоса</b><span id="tower-sub">Этаж 1 из 15</span></span>
+          <span class="tower-prog"><i id="tower-bar"></i></span>
+        </span>
+      </button>
+
+      <div class="sec-lbl">Другие режимы</div>
+      <div class="modes3">
+        <button id="btn-puzzle" class="mode-slab slab-btn">
+          <span class="mode-head"><img src="assets/icons/lightning.png" alt=""><span class="m-dot"></span></span>
+          <b>Головоломка</b>
+          <small>Мат за ход</small>
+        </button>
+        <button id="btn-draft" class="mode-slab slab-btn">
+          <span class="mode-head"><img src="assets/icons/mirror.png" alt=""></span>
+          <b>Драфт</b>
+          <small>Арена · 20 карт</small>
+        </button>
+        <button id="btn-local" class="mode-slab slab-btn">
+          <span class="mode-head"><img src="assets/icons/shield.png" alt=""></span>
+          <b>Вдвоём</b>
+          <small>Один экран</small>
+        </button>
+      </div>
+
+      <div class="pair-sub">
+        <button id="btn-tutorial" class="sub-slab slab-btn">
+          <img src="assets/icons/insight.png" width="20" height="20" alt="">
+          <span><b>Обучение</b><small id="tut-sub">3 урока</small></span>
+        </button>
+        <button id="btn-invite" class="sub-slab slab-btn invite">
+          <img src="assets/icons/portal.png" width="20" height="20" alt="">
+          <span><b>Позвать друга</b><small>Доска «Знамя» обоим</small></span>
+        </button>
+      </div>
+
+      <p id="menu-stats" class="menu-foot"></p>
+      <p class="ver muted"></p>
     </div>
-    <button id="btn-invite" class="btn invite-btn">🎁 Позвать друга<small>подарок вам обоим</small></button>
-    <p id="menu-deck" class="muted"></p>
-    <p id="menu-stats" class="muted"></p>
-    <p class="ver muted"></p>
   </section>
 
+  <!-- ==================== КОЛОДЫ ==================== -->
   <section id="decks" class="screen">
-    <div class="screen-head"><button id="decks-back" class="icon-btn">←</button><h2 id="decks-title">Колоды</h2></div>
-    <div id="decks-body"></div>
+    <div class="screen-head">
+      <button id="decks-back" class="icon-btn" title="Назад">←</button>
+      <h2 id="decks-title">Колоды</h2>
+    </div>
+    <div id="decks-body" class="screen-scroll"></div>
   </section>
 
+  <!-- ==================== КОЛЛЕКЦИЯ ==================== -->
+  <section id="collection" class="screen">
+    <div class="c-top">
+      <h2>Коллекция</h2>
+      <span id="coll-cnt" class="c-cnt slab-inset">9 / 34</span>
+    </div>
+    <div id="coll-tabs" class="seg-bar">
+      <button class="seg active" data-ctab="cards">Карты</button>
+      <button class="seg slab-btn" data-ctab="skins">Фигуры</button>
+      <button class="seg slab-btn" data-ctab="boards">Доски</button>
+    </div>
+    <div id="coll-sets" class="set-bar">
+      <button class="set-chip slab-inset active" data-cset="all">Все · 34</button>
+      <button class="set-chip slab-inset" data-cset="core">Основа · 9</button>
+      <button class="set-chip slab-inset" data-cset="ext">Расширение · 13</button>
+      <button class="set-chip slab-inset" data-cset="storm">Буря · 12</button>
+    </div>
+    <div id="coll-body" class="screen-scroll"></div>
+  </section>
+
+  <!-- ==================== РЕЙТИНГ ==================== -->
+  <section id="rating" class="screen">
+    <div class="c-top">
+      <h2>Рейтинг</h2>
+      <button id="rating-quick" class="btn small hot">Быстрая игра</button>
+    </div>
+    <div id="rating-body" class="screen-scroll"></div>
+  </section>
+
+  <!-- ==================== ИГРОВОЙ ЭКРАН ==================== -->
   <section id="game" class="screen">
-    <div id="hud-top" class="hud"><div class="av"></div><div class="who"><div class="name"></div><div class="mana"></div></div><div class="backs"></div><div class="clock"></div><button id="btn-last" class="icon-btn" title="Прошлый ход соперника">↺</button><button id="btn-log" class="icon-btn" title="Журнал">☰</button></div>
-    <div id="status"></div>
+    <div id="hud-top" class="hud">
+      <div class="av"></div>
+      <div class="who">
+        <div class="name"></div>
+        <div class="hud-mana"><div class="mana"></div><span class="mana-val"></span></div>
+      </div>
+      <div class="backs deck-cnt slab-inset"></div>
+      <div class="clock"></div>
+      <button id="btn-last" class="icon-btn" title="Прошлый ход соперника">↺</button>
+      <button id="btn-log" class="icon-btn" title="Журнал">
+        <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 3h12v2H2V3zm0 4h12v2H2V7zm0 4h12v2H2v-2z"/></svg>
+      </button>
+    </div>
+    <div id="status" class="status-strip slab-inset"></div>
     <div id="chaosbar"></div>
     <canvas id="board"></canvas>
     <div id="cardinfo"></div>
-    <div id="hand"></div>
-    <div id="replaybar"><button id="rp-first" class="icon-btn">⏮</button><button id="rp-prev" class="icon-btn">◀</button><span id="rp-pos">0/0</span><button id="rp-next" class="icon-btn">▶</button><button id="rp-last" class="icon-btn">⏭</button><button id="rp-play" class="icon-btn" title="Автовоспроизведение">⏯</button><button id="rp-close" class="icon-btn">✕</button></div>
-    <div id="hud-bot" class="hud"><div class="av"></div><div class="who"><div class="name"></div><div class="mana"></div></div><div class="backs"></div><div class="clock"></div><button id="btn-hint" class="icon-btn hint" title="Подсказка">💡</button><button id="btn-emote" class="icon-btn" title="Эмоция">☺</button><button id="btn-pause" class="icon-btn" title="Пауза">⏸</button></div>
+    <div id="hand-tray" class="hand-tray slab-inset">
+      <div class="hand-bar"><span id="hand-cnt">Рука <b>0/5</b></span><span>Долгое нажатие — описание</span></div>
+      <div id="hand"></div>
+    </div>
+    <div id="replaybar">
+      <button id="rp-first" class="icon-btn">⏮</button>
+      <button id="rp-prev" class="icon-btn">◀</button>
+      <span id="rp-pos">0/0</span>
+      <button id="rp-next" class="icon-btn">▶</button>
+      <button id="rp-last" class="icon-btn">⏭</button>
+      <button id="rp-play" class="icon-btn" title="Автовоспроизведение">⏯</button>
+      <button id="rp-close" class="icon-btn">✕</button>
+    </div>
+    <div id="hud-bot" class="hud">
+      <div class="av"></div>
+      <div class="who">
+        <div class="name"></div>
+        <div class="hud-mana"><div class="mana"></div><span class="mana-val"></span></div>
+      </div>
+      <div class="backs deck-cnt slab-inset"></div>
+      <div class="clock"></div>
+      <button id="btn-hint" class="icon-btn hint" title="Подсказка">?</button>
+      <button id="btn-emote" class="icon-btn" title="Эмоция">☺</button>
+      <button id="btn-pause" class="icon-btn" title="Пауза">
+        <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2h4v12H3V2zm6 0h4v12H9V2z"/></svg>
+      </button>
+    </div>
   </section>
+
+  <!-- ==================== НИЖНЯЯ НАВИГАЦИЯ ==================== -->
+  <nav id="tabbar" class="tabbar" aria-label="Навигация">
+    <button id="btn-menu" class="tab active" data-tab="menu">
+      <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2h2v2h2v2h2v2h2v2h-2v2H8v2H6v-2H4V2z"/></svg>
+      <span>Играть</span>
+    </button>
+    <button id="btn-decks" class="tab" data-tab="decks">
+      <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 3h8v11H2V3zm2 2v7h4V5H4zm7-3h3v10h-2V4h-1V2z"/></svg>
+      <span>Колоды</span>
+    </button>
+    <button id="btn-coll" class="tab" data-tab="collection">
+      <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 2h5v5H2V2zm7 0h5v5H9V2zM2 9h5v5H2V9zm7 0h5v5H9V9z"/></svg>
+      <span>Коллекция</span>
+    </button>
+    <button id="btn-rating" class="tab" data-tab="rating">
+      <svg class="px-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2h8v5h-1v2H9v3h3v2H4v-2h3V9H5V7H4V2zm-2 1h2v3H2V3zm10 0h2v3h-2V3z"/></svg>
+      <span>Рейтинг</span>
+    </button>
+  </nav>
 
   <div id="modals"></div>
 </div>

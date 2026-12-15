@@ -24,10 +24,13 @@ export function catalog(season = seasonOf()) {
 
 // Сезонные пропуска прошлых сезонов тоже распознаём (для выдачи уже купленного).
 export function productInfo(id) {
+  if (typeof id !== 'string') return null;
   const cur = catalog();
-  if (cur[id]) return cur[id];
+  if (Object.hasOwn(cur, id)) return cur[id];
   const m = /^season(\d+)$/.exec(id);
-  return m ? catalog(Number(m[1]))[id] : null;
+  if (!m) return null;
+  const old = catalog(Number(m[1]));
+  return Object.hasOwn(old, id) ? old[id] : null;
 }
 
 export function openShop(db) {
